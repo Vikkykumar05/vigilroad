@@ -123,24 +123,27 @@ def main():
             print(f"VigilRoad headless check OK: all 4 backend services ready in {time.perf_counter() - t0:.2f}s")
             return
 
-        from PyQt5.QtWidgets import QApplication, QLabel, QProgressBar, QVBoxLayout, QWidget
+        from PyQt5.QtWidgets import QLabel, QProgressBar, QVBoxLayout, QWidget
         from PyQt5.QtGui import QIcon
         from PyQt5.QtCore import Qt
+        from System.UITheme import init_qt_application
 
-        app = QApplication(sys.argv)
+        app = init_qt_application(sys.argv)
         splash = QWidget()
         splash.setWindowTitle("VigilRoad - Starting")
         splash.setWindowIcon(QIcon(os.path.join(ROOT_DIR, "UI", "icon.png")))
         splash.setWindowFlags(Qt.WindowStaysOnTopHint | Qt.CustomizeWindowHint | Qt.WindowTitleHint)
-        splash.setFixedSize(380, 120)
-        splash.setStyleSheet("background-color: #0f172a; color: #f8fafc; font-family: 'Segoe UI', Arial;")
+        splash.setFixedSize(420, 140)
+        splash.setStyleSheet("background-color: #16181c; color: #f3f4f6; font-family: 'Bahnschrift', 'Segoe UI', Arial; font-size: 14px;")
         s_layout = QVBoxLayout(splash)
+        s_layout.setContentsMargins(18, 16, 18, 16)
         lbl = QLabel("Starting VigilRoad background services (0/4)...")
         lbl.setAlignment(Qt.AlignCenter)
+        lbl.setStyleSheet("font-size: 14px; font-weight: 600;")
         bar = QProgressBar()
         bar.setRange(0, len(BACKEND_SERVICES))
         bar.setValue(0)
-        bar.setStyleSheet("QProgressBar { border: 1px solid #334155; border-radius: 4px; text-align: center; } QProgressBar::chunk { background-color: #0284c7; }")
+        bar.setStyleSheet("QProgressBar { border: 1px solid #3a414e; border-radius: 6px; text-align: center; min-height: 24px; font-size: 13px; background: #111317; } QProgressBar::chunk { background-color: #f59e0b; border-radius: 5px; }")
         s_layout.addWidget(lbl)
         s_layout.addWidget(bar)
         splash.show()

@@ -5,14 +5,18 @@ import cv2
 import numpy as np
 from datetime import datetime, timezone
 
+from System.Alerts.EmailNotifier import EmailNotifier
 from System.Controller.JsonEncoder import JsonEncoder
 from System.Data.CONSTANTS import *
 from System.Database.DatabaseConnection import DatabaseConnection
 
 
 class Master:
+    _email_notifier = EmailNotifier()
+
     def __init__(self):
         self.database = DatabaseConnection()
+        self.email_notifier = Master._email_notifier
 
 
     def saveFrames(self,camera_id,starting_frame_id,frames,frame_width,frame_height):
@@ -116,14 +120,25 @@ class Master:
         self.write(camera_id, new_frames, starting_frame_id, frame_width, frame_height, True)
         return no_of_frames
 
-    def checkResult(self,camera_id,starting_frame_id,crash_dimentions,city,district_no):
-        #print(city,district_no)
+    def checkResult(self,camera_id,starting_frame_id,crash_dimentions,city,district_no,telemetry=None):
+        if telemetry is not None:
+            payload = dict(telemetry)
+            payload.update({
+                CAMERA_ID: camera_id,
+                STARTING_FRAME_ID: starting_frame_id,
+                CITY: city,
+                DISTRICT: district_no,
+                CRASH_DIMENTIONS: crash_dimentions or [],
+            })
+            JsonEncoder().sendTelemetry(payload)
+
         if len(crash_dimentions) == 0:
             return
         print("Sending Crash Has occured...")
         no_of_from_no = self.recordCrash(camera_id,starting_frame_id,crash_dimentions)
         self.database.insertCrashFramesVid(camera_id,starting_frame_id,PRE_FRAMES_NO+1,city,district_no)
         self.sendNotification(camera_id,starting_frame_id,city,district_no,crash_dimentions)
+        self.sendZoneStatsToGUI()
 
     def _alertPhotoPath(self, camera_id, starting_frame_id):
         return os.path.join("saved_crash_photos", f"({camera_id})_{starting_frame_id}.jpg")
@@ -197,6 +212,25 @@ class Master:
         )
         if crash_pic is None:
             crash_pic = self.getCrashPhoto(camera_id, starting_frame_id)
+
+        cfg = self.email_notifier.load_config()
+        recips, matched_rule = self.email_notifier.resolve_recipients(city, district_no, cfg=cfg)
+        if not cfg.get("enabled"):
+            email_status = "Email trigger OFF"
+        elif not recips:
+            email_status = "No zone/global recipients"
+        else:
+            email_status = f"Queued -> {', '.join(recips[:2])}{'...' if len(recips) > 2 else ''} ({matched_rule})"
+            self.email_notifier.notify_crash_async(
+                camera_id,
+                starting_frame_id,
+                city,
+                district_no,
+                date,
+                crash_dimensions=crash_dimentions,
+                photo_path=photo_path,
+            )
+
         jsonEncoder.sendNotification(
             camera_id,
             starting_frame_id,
@@ -206,6 +240,7 @@ class Master:
             crash_pic,
             crash_dimentions,
             photo_path,
+            email_status=email_status,
         )
 
     def executeQuery(self, start_date, end_date, start_time, end_time, city, district):
@@ -322,6 +357,11 @@ class Master:
     def sendRecentCrashesToGUI(self):
         results = self.database.selectCrashFramesLast10()
         self.replyQuery(results)
+
+    def sendZoneStatsToGUI(self):
+        stats = self.database.getCityDistrictStats()
+        locations = self.database.getDistinctLocations()
+        JsonEncoder().replyZoneStats(stats, locations)
 
 
 

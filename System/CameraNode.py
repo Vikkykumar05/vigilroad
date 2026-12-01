@@ -19,6 +19,7 @@ class CameraNode(threading.Thread):
         district_no="None",
         stop_event=None,
         on_status=None,
+        on_frame=None,
     ):
         threading.Thread.__init__(self)
         self.daemon = True
@@ -33,11 +34,19 @@ class CameraNode(threading.Thread):
         self.json_encoder = JsonEncoder()
         self.stop_event = stop_event or threading.Event()
         self.on_status = on_status
+        self.on_frame = on_frame
 
     def _emit_status(self, text):
         if self.on_status is not None:
             try:
                 self.on_status(text)
+            except Exception:
+                pass
+
+    def _emit_frame(self, frame, frame_no, boxes=None, is_saved_boxes=False):
+        if self.on_frame is not None:
+            try:
+                self.on_frame(frame, frame_no, boxes or [], is_saved_boxes)
             except Exception:
                 pass
 
@@ -80,6 +89,12 @@ class CameraNode(threading.Thread):
                 frames.append(frame)
 
                 self.no_of_frames += 1
+                if self.no_of_frames % 3 == 1:
+                    preview_boxes = []
+                    idx = self.no_of_frames - 1
+                    if use_saved_boxes and fileBoxes is not None and idx < len(fileBoxes):
+                        preview_boxes = fileBoxes[idx]
+                    self._emit_frame(frame.copy(), self.no_of_frames, preview_boxes, use_saved_boxes)
                 if len(frames) == 30:
                     new_frames_list = copy.deepcopy(frames)
                     frames = frames[15:]

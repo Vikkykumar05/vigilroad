@@ -12,8 +12,8 @@ class JsonEncoder:
        pass
 
 
-    def send(self,ip,port,json,use_treading = True):
-        thread = SenderController(ip,port,json)
+    def send(self,ip,port,json,use_treading = True, timeout_ms=10000):
+        thread = SenderController(ip,port,json, timeout_ms=timeout_ms)
         if use_treading:
             thread.start()
         else:
@@ -49,7 +49,7 @@ class JsonEncoder:
 
         self.send(DETECTIP, DETECTPORT, sendingMsg)
 
-    def track(self,camera_id, starting_frame_id, frames, boxes,frame_width,frame_height,start_detect_time,city,district_no):
+    def track(self,camera_id, starting_frame_id, frames, boxes,frame_width,frame_height,start_detect_time,city,district_no, detector_mode="Unknown"):
         func = TRACK
         sendingMsg = {FUNCTION: func,
                       CAMERA_ID: camera_id,
@@ -58,6 +58,7 @@ class JsonEncoder:
                       BOXES: boxes,
                       CITY: city,
                       DISTRICT: district_no,
+                      DETECTOR_MODE: detector_mode,
                       FRAME_WIDTH:frame_width,
                       FRAME_HEIGHT:frame_height,
                       START_DETECT_TIME:start_detect_time,
@@ -65,7 +66,7 @@ class JsonEncoder:
 
         self.send(TRACKIP, TRACKPORT, sendingMsg)
 
-    def crash(self,camera_id, starting_frame_id, frames, trackers,start_detect_time,end_detect_time,start_track_time,city,district_no):
+    def crash(self,camera_id, starting_frame_id, frames, trackers,start_detect_time,end_detect_time,start_track_time,city,district_no, detector_mode="Unknown"):
         func = CRASH
         sendingMsg = {FUNCTION: func,
                       CAMERA_ID: camera_id,
@@ -74,6 +75,7 @@ class JsonEncoder:
                       TRACKERS: trackers,
                       CITY: city,
                       DISTRICT: district_no,
+                      DETECTOR_MODE: detector_mode,
                       START_DETECT_TIME: start_detect_time,
                       END_DETECT_TIME: end_detect_time,
                       START_TRACK_TIME: start_track_time,
@@ -83,7 +85,7 @@ class JsonEncoder:
         self.send(CRASHIP, CRASHPORT, sendingMsg)
 
 
-    def result(self,camera_id,starting_frame_id,crash_dimentions,start_detect_time,end_detect_time,start_track_time,end_track_time,start_crash_time,city,district_no):
+    def result(self,camera_id,starting_frame_id,crash_dimentions,start_detect_time,end_detect_time,start_track_time,end_track_time,start_crash_time,city,district_no, telemetry=None):
         func = RESULT
         end_crash_time = time()
         sendingMsg = {FUNCTION: func,
@@ -97,12 +99,8 @@ class JsonEncoder:
                       START_TRACK_TIME:start_track_time,
                       END_TRACK_TIME:end_track_time,
                       START_CRASH_TIME:start_crash_time,
-                      END_CRASH_TIME:end_crash_time}
-
-        # print("Detection time:"+str(end_detect_time - start_detect_time))
-        # print("Tracking time: "+str(end_track_time - start_track_time))
-        # print("Crashing time: " + str(end_crash_time - start_crash_time))
-        # print("Total Processing time: "+ str(end_detect_time - start_detect_time + end_track_time - start_track_time + end_crash_time - start_crash_time))
+                      END_CRASH_TIME:end_crash_time,
+                      TELEMETRY: telemetry}
 
         self.send(MASTERIP, MASTERPORT, sendingMsg)
 
@@ -155,7 +153,7 @@ class JsonEncoder:
         self.send(GUIIP,GUIPORT,sendingMsg)
 
 
-    def sendNotification(self,camera_id,frame_id,city,district,crash_time,crash_pic,crash_dimensions=None,alert_photo_path=None):
+    def sendNotification(self,camera_id,frame_id,city,district,crash_time,crash_pic,crash_dimensions=None,alert_photo_path=None,email_status=None):
         func = NOTIFICATION
         sendingMsg = {FUNCTION:func,
             CAMERA_ID: camera_id,
@@ -165,10 +163,26 @@ class JsonEncoder:
             CRASH_TIME: crash_time,
             CRASH_PIC: crash_pic,
             CRASH_DIMENTIONS: crash_dimensions or [],
-            ALERT_PHOTO_PATH: alert_photo_path
+            ALERT_PHOTO_PATH: alert_photo_path,
+            EMAIL_STATUS: email_status,
         }
-        self.send(GUIIP, GUIPORT, sendingMsg) #change the address later
+        self.send(GUIIP, GUIPORT, sendingMsg, timeout_ms=2500) #change the address later
 
+    def sendTelemetry(self, payload):
+        msg = dict(payload or {})
+        msg[FUNCTION] = TELEMETRY
+        self.send(GUIIP, GUIPORT, msg, timeout_ms=1500)
+
+    def getZoneStats(self):
+        self.send(MASTERIP, MASTERPORT, {FUNCTION: ZONE_STATS}, timeout_ms=3000)
+
+    def replyZoneStats(self, stats_list, locations_map):
+        sendingMsg = {
+            FUNCTION: REP_ZONE_STATS,
+            STATS_LIST: stats_list,
+            LOCATIONS_MAP: locations_map,
+        }
+        self.send(GUIIP, GUIPORT, sendingMsg, timeout_ms=2500)
 
     def getRecentCrashes(self,):
         func = RECENT_CRASHES

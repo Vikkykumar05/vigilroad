@@ -18,6 +18,7 @@ class Detection:
         self.model = None
         self.weights_path = weights_path or DEFAULT_WEIGHTS
         self._tried_weights = False
+        self.last_mode = "Motion Detector"
 
     def _ensure_yolo_model(self):
         if self.model is not None or self._tried_weights:
@@ -57,12 +58,16 @@ class Detection:
 
     def detect(self, frames, frame_width, frame_height, read_file, boxes_file=None, read_file_self=False, tf=True):
         if read_file_self and boxes_file is not None:
+            self.last_mode = "Saved Boxes"
             return boxes_file
         if self.yolo is not None and tf:
+            self.last_mode = "TF YOLO"
             img = Image.fromarray(frames[0])
             _, boxes = self.yolo.detect_image(img)
             return boxes
         model = self._ensure_yolo_model()
         if model is not None:
+            self.last_mode = "YOLOv3"
             return detect_image(frames[0], model)
+        self.last_mode = "Motion Detector"
         return self.detect_moving_vehicles(frames)

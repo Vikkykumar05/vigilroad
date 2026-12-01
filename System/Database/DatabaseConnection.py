@@ -86,12 +86,56 @@ class DatabaseConnection:
         return result
 
     def selectCrashFramesLast10(self):
-        self.connect()
+        return self.selectRecentCrashes(limit=25)
 
-        query = "SELECT camera_id,frame_id,city,district,crash_time from CrashFrames ORDER BY crash_time DESC LIMIT 10"
+    def selectRecentCrashes(self, limit=25, city=None, district=None):
+        self.connect()
+        clauses = []
+        params = []
+        if city:
+            clauses.append("LOWER(city) = LOWER(?)")
+            params.append(city.strip())
+        if district:
+            clauses.append("LOWER(district) = LOWER(?)")
+            params.append(district.strip())
+        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        query = (
+            f"SELECT camera_id,frame_id,city,district,crash_time "
+            f"FROM CrashFrames {where} ORDER BY crash_time DESC LIMIT ?"
+        )
+        params.append(int(limit))
+        result = self.cursor.execute(query, params).fetchall()
+        self.conn.close()
+        return result
+
+    def getCityDistrictStats(self):
+        """Return [(city, district, count, last_crash_time), ...] ordered by count desc."""
+        self.connect()
+        query = (
+            "SELECT COALESCE(NULLIF(TRIM(city), ''), 'Unknown') AS c, "
+            "COALESCE(NULLIF(TRIM(district), ''), 'Unknown') AS d, "
+            "COUNT(*) AS cnt, MAX(crash_time) AS last_ts "
+            "FROM CrashFrames GROUP BY c, d ORDER BY cnt DESC, last_ts DESC"
+        )
         result = self.cursor.execute(query).fetchall()
         self.conn.close()
         return result
+
+    def getDistinctLocations(self):
+        """Return {city: [district, ...]} discovered in CrashFrames."""
+        self.connect()
+        rows = self.cursor.execute(
+            "SELECT DISTINCT COALESCE(NULLIF(TRIM(city), ''), 'Unknown'), "
+            "COALESCE(NULLIF(TRIM(district), ''), 'Unknown') "
+            "FROM CrashFrames ORDER BY 1, 2"
+        ).fetchall()
+        self.conn.close()
+        locations = {}
+        for city, district in rows:
+            locations.setdefault(city, [])
+            if district not in locations[city]:
+                locations[city].append(district)
+        return locations
 
 
 

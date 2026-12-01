@@ -26,6 +26,10 @@ saved_frames_vid/
 saved_crash_vid/
 saved_crash_photos/
 track_videos/
+.venv/
+__pycache__/
+**/__pycache__/
+System/Data/email_config.json
 
 .idea/GP_Crash_Saviour.iml
 .idea/misc.xml
@@ -35,4 +39,8 @@ saved_frames_vid/
 saved_crash_vid/
 saved_crash_photos/
 track_videos/
+.venv/
+__pycache__/
+**/__pycache__/
+System/Data/email_config.json
 

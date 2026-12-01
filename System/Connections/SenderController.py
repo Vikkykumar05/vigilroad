@@ -1,32 +1,40 @@
 import threading
-from time import time
-
 import zmq
 
 
-#to send all the messages jsons using ip and port
 class SenderController(threading.Thread):
+    """Send a pickled message over ZMQ REQ/REP with bounded timeouts and clean socket teardown."""
 
-    def __init__(self,ip,port,msg):
+    def __init__(self, ip, port, msg, timeout_ms=10000):
         threading.Thread.__init__(self)
-        self.ip =ip #ip of the receiver
-        self.port = port #port of the receiver
-        self.msg = msg# the message itself
+        self.daemon = True
+        self.ip = ip
+        self.port = port
+        self.msg = msg
+        self.timeout_ms = timeout_ms
 
     def run(self):
+        context = None
+        socket = None
         try:
             context = zmq.Context()
             socket = context.socket(zmq.REQ)
-            link = "tcp://"+self.ip+":"+str(self.port)
-            socket.connect(link)
-            socket.RCVTIMEO =200000 #so it suspends if the receiver didn't send a message in the past  20 sec
+            socket.setsockopt(zmq.LINGER, 0)
+            socket.setsockopt(zmq.SNDTIMEO, min(self.timeout_ms, 5000))
+            socket.setsockopt(zmq.RCVTIMEO, self.timeout_ms)
+            socket.connect(f"tcp://{self.ip}:{self.port}")
             socket.send_pyobj(self.msg)
-            jsons = socket.recv_pyobj()
-            # from Controller.JsonDecoder import JsonDecoder
-            # thread = JsonDecoder(jsons)
-            # thread.start()
-        except Exception as e:
-            print(e)
-            pass
-
-
+            socket.recv_pyobj()
+        except Exception as exc:
+            print(f"SenderController ({self.ip}:{self.port}): {exc}")
+        finally:
+            if socket is not None:
+                try:
+                    socket.close(linger=0)
+                except Exception:
+                    pass
+            if context is not None:
+                try:
+                    context.term()
+                except Exception:
+                    pass

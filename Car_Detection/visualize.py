@@ -1,5 +1,4 @@
 import colorsys
-import imghdr
 import os
 import random
 import sys
@@ -39,7 +38,6 @@ def generate_colors(class_names):
 
 
 def preprocess_image(img_path, model_image_size):
-    image_type = imghdr.what(img_path)
     image = Image.open(img_path)
     resized_image = image.resize(tuple(reversed(model_image_size)), Image.BICUBIC)
     image_data = np.array(resized_image, dtype='float32')

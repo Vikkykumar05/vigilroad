@@ -2,6 +2,7 @@ import json
 import threading
 from time import time
 
+import cv2
 # from Car_Detection_TF.yolo import YOLO
 from System.Controller.JsonEncoder import JsonEncoder
 from System.Data.CONSTANTS import *
@@ -72,9 +73,9 @@ class JsonDecoder(threading.Thread):
             district_no = msg[DISTRICT]
             start_detect_time = msg[START_DETECT_TIME]
             end_detect_time = msg[END_DETECT_TIME]
+            detector_mode = msg.get(DETECTOR_MODE, "Unknown")
 
-
-            self.track(camera_id,starting_frame_id,frames,frame_width,frame_height,boxes,start_detect_time,end_detect_time,city,district_no)
+            self.track(camera_id,starting_frame_id,frames,frame_width,frame_height,boxes,start_detect_time,end_detect_time,city,district_no,detector_mode)
 
         elif func == CRASH: #4th step: check if any car did a crash or not
             camera_id = msg[CAMERA_ID]
@@ -87,8 +88,9 @@ class JsonDecoder(threading.Thread):
             end_detect_time = msg[END_DETECT_TIME]
             start_track_time = msg[START_TRACK_TIME]
             end_track_time = msg[END_TRACK_TIME]
+            detector_mode = msg.get(DETECTOR_MODE, "Unknown")
 
-            self.crash(camera_id,starting_frame_id,frames,trackers,start_detect_time,end_detect_time,start_track_time,end_track_time,city,district_no)
+            self.crash(camera_id,starting_frame_id,frames,trackers,start_detect_time,end_detect_time,start_track_time,end_track_time,city,district_no,detector_mode)
 
         elif func == RESULT:    #5th step: send the result to the master to send notification and save accident or send and save none if not an accident
             camera_id = msg[CAMERA_ID]
@@ -96,8 +98,9 @@ class JsonDecoder(threading.Thread):
             crash_dimentions = msg[CRASH_DIMENTIONS]
             city =msg[CITY]
             district_no = msg[DISTRICT]
+            telemetry = msg.get(TELEMETRY)
 
-            self.result(camera_id,starting_frame_id,crash_dimentions,city,district_no)
+            self.result(camera_id,starting_frame_id,crash_dimentions,city,district_no,telemetry)
 
         elif func == SEARCH:
             start_date = msg[START_DATE]
@@ -115,6 +118,9 @@ class JsonDecoder(threading.Thread):
         elif func == RECENT_CRASHES:
             self.sendRecentCrashes()
 
+        elif func == ZONE_STATS:
+            self.sendZoneStats()
+
 
     def feed(self,camera_id,starting_frame_id,frames,frame_width,frame_height,read_file,boxes_file,city,district_no):
         master = Master()
@@ -127,21 +133,22 @@ class JsonDecoder(threading.Thread):
         start_detect_time = time()
         use_file = bool(read_file and boxes_file is not None)
         boxes = self.detection.detect(frames, frame_width, frame_height, read_file, boxes_file, use_file, self.tf)
+        detector_mode = getattr(self.detection, "last_mode", "Motion Detector")
 
         self.printLog("Detect",camera_id,start_detect_time,starting_frame_id+len(frames))
-        self.sender_encode.track(camera_id, starting_frame_id, frames, boxes, frame_width, frame_height,start_detect_time,city,district_no)
+        self.sender_encode.track(camera_id, starting_frame_id, frames, boxes, frame_width, frame_height,start_detect_time,city,district_no,detector_mode=detector_mode)
 
 
-    def track(self,camera_id,starting_frame_id,frames,frame_width,frame_height,boxes,start_detect_time,end_detect_time,city,district_no):
+    def track(self,camera_id,starting_frame_id,frames,frame_width,frame_height,boxes,start_detect_time,end_detect_time,city,district_no,detector_mode="Unknown"):
         start_track_time = time()
         track = Tracking()
         trackers = track.track(frames, boxes, frame_width, frame_height)
         self.printLog("Track",camera_id,start_track_time,starting_frame_id+len(frames))
 
-        self.sender_encode.crash(camera_id, starting_frame_id, frames, trackers, start_detect_time, end_detect_time,start_track_time,city,district_no)
+        self.sender_encode.crash(camera_id, starting_frame_id, frames, trackers, start_detect_time, end_detect_time,start_track_time,city,district_no,detector_mode=detector_mode)
 
 
-    def crash(self,camera_id,starting_frame_id,frames,trackers,start_detect_time,end_detect_time,start_track_time,end_track_time,city,district_no):
+    def crash(self,camera_id,starting_frame_id,frames,trackers,start_detect_time,end_detect_time,start_track_time,end_track_time,city,district_no,detector_mode="Unknown"):
         if self.vif == None:
             self.vif = VIF()
 
@@ -150,11 +157,33 @@ class JsonDecoder(threading.Thread):
         crash_dimentions = crashing.crash(frames, trackers)
         self.printLog("Crash",camera_id,start_crash_time,starting_frame_id+len(frames))
 
-        self.sender_encode.result(camera_id, starting_frame_id, crash_dimentions, start_detect_time, end_detect_time,start_track_time, end_track_time, start_crash_time,city,district_no)
+        tracked_boxes = []
+        for tr in trackers:
+            try:
+                pos = tr.getTrackerPosition()
+                tracked_boxes.append([int(tr.tracker_id), int(pos[0]), int(pos[1]), int(pos[2]), int(pos[3]), round(float(tr.getMaxSpeed()), 1)])
+            except Exception:
+                pass
+        preview_jpg = None
+        if frames:
+            sample_frame = frames[min(len(frames) - 1, len(frames) // 2)]
+            ok, buf = cv2.imencode(".jpg", sample_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 72])
+            if ok:
+                preview_jpg = buf.tobytes()
 
-    def result(self, camera_id, starting_frame_id, crash_dimentions,city,district_no):
+        telemetry = {
+            VEHICLE_COUNT: len(tracked_boxes),
+            DETECTED_BOXES: tracked_boxes,
+            DETECTOR_MODE: detector_mode,
+            PROCESSING_MS: round((time() - start_detect_time) * 1000.0, 1),
+            PREVIEW_JPG: preview_jpg,
+        }
+
+        self.sender_encode.result(camera_id, starting_frame_id, crash_dimentions, start_detect_time, end_detect_time,start_track_time, end_track_time, start_crash_time,city,district_no,telemetry=telemetry)
+
+    def result(self, camera_id, starting_frame_id, crash_dimentions,city,district_no,telemetry=None):
         master = Master()
-        master.checkResult(camera_id, starting_frame_id, crash_dimentions,city,district_no)
+        master.checkResult(camera_id, starting_frame_id, crash_dimentions,city,district_no,telemetry=telemetry)
 
 
     def query(self,start_date,end_date,start_time,end_time,city,district):
@@ -168,6 +197,10 @@ class JsonDecoder(threading.Thread):
     def sendRecentCrashes(self):
         master = Master()
         master.sendRecentCrashesToGUI()
+
+    def sendZoneStats(self):
+        master = Master()
+        master.sendZoneStatsToGUI()
 
 
     def printLog(self,Module,camera_id,starting_time,number_of_frames):
