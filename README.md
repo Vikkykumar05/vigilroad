@@ -1,13 +1,20 @@
 <!-- PROJECT LOGO -->
 <br />
 
-  <h1 align="center">ARGUS</h1>
+  <h1 align="center">VigilRoad</h1>
 <p align="center">
-  <img src="Images\logo.png">
+  <img src="Images/logo.png" alt="VigilRoad Logo">
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/VigilRoad-Real--Time%20Crash%20Intelligence-0284c7?style=for-the-badge" alt="VigilRoad Badge" />
+  <img src="https://img.shields.io/badge/Python-3.12%2B-3776ab?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12+" />
+  <img src="https://img.shields.io/badge/Pipeline-ZeroMQ%20%7C%20MOSSE%20%7C%20ViF--SVM-16a34a?style=for-the-badge" alt="Pipeline Badge" />
+  <img src="https://img.shields.io/badge/Streams-RTSP%20%7C%20IP%20%7C%20Webcam%20%7C%20Local-dc2626?style=for-the-badge" alt="Streams Badge" />
 </p>
 
   <p align="center">
-An autonomous system based on computer vision techniques that detects road accidents and reports them in real-time as well as allowing the monitoring of accidents using a client server architecture and an interactive GUI.    <br />
+<strong>VigilRoad</strong> is an autonomous real-time road accident detection and monitoring system using computer vision (YOLO / live motion detection, MOSSE + TCFI tracking, Crash Estimation, and ViF-SVM), a distributed ZeroMQ pipeline, live annotated photo alerts, and an interactive Control Center GUI.    <br />
     <a href="https://github.com/khaledsabry97/Argus/blob/master/Documents/GP_document.pdf"><strong>Explore Full Documentation »</strong></a>
     <br />
     <br />
@@ -19,7 +26,7 @@ An autonomous system based on computer vision techniques that detects road accid
     ·
     <a href="#System-Architecture">System Architecture</a>
     ·
-    <a href="https://github.com/khaledsabry97/Argus/issues">Request Feature</a>
+    <a href="#how-to-run-vigilroad">Quick Start</a>
   </p>
 
 <p align="center">
@@ -78,70 +85,38 @@ Framework Architecture
 
 
 
-## How to Run Argus
+## How to Run VigilRoad
 
 ### 1. Prerequisites & Installation
 Install the required Python packages from `requirements.txt` (tested on Python 3.12 with `opencv-python`, `PyQt5`, `PyQt5-sip`, `torch`, `numpy`, `scikit-learn`, `scipy`, `pyzmq`, `pygame`, `Pillow`, `matplotlib`, `joblib`, and `threadpoolctl`):
 ```bash
 pip install -r requirements.txt
 ```
-> **Note for Python 3.10+ / newer `scikit-learn`:** `requirements.txt` pins older `numpy==1.17.4` and `scikit-learn==0.22.2.post1` versions. On modern Python (such as 3.12), install current compatible releases (`pip install opencv-python PyQt5 PyQt5-sip torch pyzmq scikit-learn scipy matplotlib pygame Pillow joblib threadpoolctl`). `VIF/vif.py` includes a compatibility shim so the pre-trained `VIF/model-svm1.sav` loads on newer `scikit-learn` versions.
+> **Note for Python 3.10+ / newer `scikit-learn`:** `requirements.txt` uses Python-version markers (`numpy==1.17.4` and `scikit-learn==0.22.2.post1` on Python `< 3.9`; `numpy>=1.26.0` and `scikit-learn>=1.3.0` on Python `>= 3.9`) so `pip install -r requirements.txt` works directly on Python 3.12. `VIF/vif.py` includes a compatibility shim so the pre-trained `VIF/model-svm1.sav` loads on newer `scikit-learn` versions.
 
-### 2. Start the System Locally
-Run all commands from the project root (`RoadAccident/`). Always start the **4 backend services first** (especially `RunMaster.py`, which the GUI queries on startup), wait 2–3 seconds, then launch the **2 client GUIs**.
+### 2. One-Click Launch (Recommended — No Extra Terminal Windows)
+Run everything with a single command or double-click — all 4 backend services (`Master`, `Detect`, `Tracker`, `Crash`) start silently in the background (writing logs to `logs/`), wait until all ZeroMQ ports are ready, open **VigilRoad - Control Center** and **VigilRoad - Camera Node**, and automatically shut down all background services when you close the Control Center:
 
-#### Option A: Windows Command Prompt (`cmd.exe`) — One Copy-Paste Block
-Open **Command Prompt (`cmd`)**, `cd` into the project folder, and run:
-```bat
-start "Argus - Master" cmd /k python RunMaster.py
-start "Argus - Detect" cmd /k python RunDetect.py
-start "Argus - Tracker" cmd /k python RunTracker.py
-start "Argus - Crash" cmd /k python RunCrash.py
-timeout /t 3 /nobreak >nul
-start "Argus - GUI" cmd /k python RunGui.py
-start "Argus - Camera" cmd /k python RunCamera.py
-```
-To stop everything from CMD when you finish:
-```bat
-taskkill /FI "WINDOWTITLE eq Argus -*" /T /F
-```
-
-#### Option B: Windows PowerShell — One Copy-Paste Block
-```powershell
-Start-Process python "RunMaster.py"
-Start-Process python "RunDetect.py"
-Start-Process python "RunTracker.py"
-Start-Process python "RunCrash.py"
-Start-Sleep -Seconds 3
-Start-Process python "RunGui.py"
-Start-Process python "RunCamera.py"
-```
-
-#### Option C: Single Git Bash Terminal (Windows)
+- **Windows Double-Click:** Double-click **`Start_VigilRoad.bat`** in the project folder (uses `pythonw.exe` so zero background terminal tabs open).
+- **Single Terminal Command (Windows / Cross-Platform):**
 ```bash
-python RunMaster.py &
-python RunDetect.py &
-python RunTracker.py &
-python RunCrash.py &
-sleep 3
-python RunGui.py &
-python RunCamera.py &
-```
-To stop all background processes started in the same Git Bash session:
-```bash
-kill %1 %2 %3 %4 %5 %6
+python run_vigilroad.py
 ```
 
-#### Option D: 6 Separate Terminals (Manual)
+<details>
+<summary><b>Manual 6-Terminal Launch (Optional / Debugging)</b></summary>
+
 Open 6 terminals in the project root and run one command in each, in this order:
 1. `python RunMaster.py` (port `10000`)
 2. `python RunDetect.py` (port `10002`)
 3. `python RunTracker.py` (port `10004`)
 4. `python RunCrash.py` (port `10008`)
-5. `python RunGui.py` (port `10010` — **Argus - User Interface**)
-6. `python RunCamera.py` (**Argus - Camera Node**)
+5. `python RunGui.py` (port `10010` — **VigilRoad - Control Center**)
+6. `python RunCamera.py` (**VigilRoad - Camera Node**)
 
 > If you see `zmq.error.ZMQError: Address in use`, an earlier instance is already running on ports `10000`, `10002`, `10004`, `10008`, or `10010`. Stop those existing Python processes before restarting.
+
+</details>
 
 ---
 
@@ -247,7 +222,7 @@ As the project has different settings there are hyper-parameter you need to conf
 #### Trailer 1
 The trailer gives a light on the problem so the audience can start thinking about it.
 The trailer captures the audience's mind and the audience will ask themselves....
-What is ARGUS?
+What is VigilRoad?
 How will it help to save people's lives?
 <p align="center">
    <a href="https://www.youtube.com/watch?v=8GmcOIeVAp4">
@@ -257,7 +232,7 @@ How will it help to save people's lives?
   
 
 #### Trailer 2 (Main Trailer)
-The trailer discusses the problem of road crashes and how argus will help to solve this problem
+The trailer discusses the problem of road crashes and how VigilRoad helps solve this problem
 <p align="center">
   
    <a href="https://www.youtube.com/watch?v=nHsk8bgKjX0">
@@ -271,7 +246,7 @@ Demo
 </h2>
 
 #### Explaination
-Explaining in Arabic how to test a video in Argus
+Explaining in Arabic how to test a video in VigilRoad
 <p align="center">
    <a href="https://www.youtube.com/watch?v=92DqypG8TKY">
 <img src="https://img.youtube.com/vi/92DqypG8TKY/maxresdefault.jpg" width="50%">

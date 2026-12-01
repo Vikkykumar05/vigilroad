@@ -22,11 +22,7 @@ class JsonDecoder(threading.Thread):
         self.read_file = read_file
         self.tf = tf
         self.table = {}
-        if type == NodeType.Detetion and not read_file:
-            if tf:
-                self.yolo = YOLO()
-            else:
-                self.yolo = YOLO()
+        self.detection = Detection(self.yolo)
         self.vif = None
         if NodeType.Crashing == type:
             self.vif = VIF()
@@ -129,12 +125,8 @@ class JsonDecoder(threading.Thread):
 
     def detect(self,camera_id,starting_frame_id,frames,frame_width,frame_height,read_file,boxes_file,city,district_no):
         start_detect_time = time()
-        # if not read_file and self.yolo == None:
-        #     self.yolo = YOLO()
-
-        detection = Detection(self.yolo)
-
-        boxes = detection.detect(frames, frame_width, frame_height, read_file, boxes_file, self.read_file, self.tf)
+        use_file = bool(read_file and boxes_file is not None)
+        boxes = self.detection.detect(frames, frame_width, frame_height, read_file, boxes_file, use_file, self.tf)
 
         self.printLog("Detect",camera_id,start_detect_time,starting_frame_id+len(frames))
         self.sender_encode.track(camera_id, starting_frame_id, frames, boxes, frame_width, frame_height,start_detect_time,city,district_no)

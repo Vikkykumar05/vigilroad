@@ -1,73 +1,114 @@
 import copy
+import os
+import threading
 from time import time
 
 import cv2
-import threading
 from System.Controller.JsonEncoder import JsonEncoder
 from boxes.yoloFiles import loadFile
 
 
 class CameraNode(threading.Thread):
 
-    def __init__(self,camera_id,file_path = None,files = True,city = "None",district_no = "None"):
+    def __init__(
+        self,
+        camera_id,
+        file_path=None,
+        files=True,
+        city="None",
+        district_no="None",
+        stop_event=None,
+        on_status=None,
+    ):
         threading.Thread.__init__(self)
-        self.camera_id = camera_id  #speical id for every camera
-        self.read_file = files  #do you want to read detected cars from file ?
-        self.file_path= file_path   #file path if you want to detect cars from file
-        self.no_of_frames = 0   #current no of frames processed by the camera
-        self.frame_width = 480  #camera resolution from frame width
-        self.frame_height = 360 #camera resolution from frame height
+        self.daemon = True
+        self.camera_id = int(camera_id)
+        self.read_file = files
+        self.file_path = file_path
+        self.no_of_frames = 0
+        self.frame_width = 480
+        self.frame_height = 360
         self.city = city
         self.district_no = district_no
         self.json_encoder = JsonEncoder()
+        self.stop_event = stop_event or threading.Event()
+        self.on_status = on_status
+
+    def _emit_status(self, text):
+        if self.on_status is not None:
+            try:
+                self.on_status(text)
+            except Exception:
+                pass
 
     def run(self):
         self.startStreaming()
 
     def startStreaming(self):
+        fileBoxes = None
+        use_saved_boxes = False
 
-        if self.read_file:
-            fileBoxes = loadFile(self.file_path) #return boxes of cars in the frames
+        if self.read_file and isinstance(self.file_path, str):
+            stem = os.path.splitext(os.path.basename(self.file_path))[0]
+            box_path = os.path.join("boxes", f"{stem}.txt")
+            if os.path.exists(box_path):
+                fileBoxes = loadFile(self.file_path)
+                use_saved_boxes = True
+            else:
+                self._emit_status(f"No pre-saved boxes at {box_path}; using live vehicle detection.")
 
-        cap = cv2.VideoCapture(self.file_path)
+        source = self.file_path
+        if isinstance(source, str) and source.strip().isdigit():
+            source = int(source.strip())
+
+        cap = cv2.VideoCapture(source)
+        if not cap.isOpened():
+            self._emit_status(f"Error: Could not open video/stream source: {self.file_path}")
+            cap.release()
+            return
+
+        self._emit_status(f"Streaming Camera #{self.camera_id} ({self.city}, {self.district_no})...")
         frames = []
-        boxes = []
         t = time()
 
-        while True:
-            ret, frame = cap.read()
-            if not ret:
-                break
-            frame = cv2.resize(frame, (self.frame_width,self.frame_height), interpolation=cv2.INTER_AREA)
-            frames.append(frame)
-            # if self.read_file and len(boxes) == 0:
-            #     boxes.append(bboxes)
+        try:
+            while not self.stop_event.is_set():
+                ret, frame = cap.read()
+                if not ret:
+                    break
+                frame = cv2.resize(frame, (self.frame_width, self.frame_height), interpolation=cv2.INTER_AREA)
+                frames.append(frame)
 
-            self.no_of_frames +=1
-            if len(frames) == 30:
-                new_frames_list = []
-                new_frames_list =copy.deepcopy(frames)
-                frames = frames[15:]
-                # frames = []
-                new_boxes = []
-                if self.read_file:
-                    new_boxes = fileBoxes[self.no_of_frames - 30]
+                self.no_of_frames += 1
+                if len(frames) == 30:
+                    new_frames_list = copy.deepcopy(frames)
+                    frames = frames[15:]
+                    box_idx = self.no_of_frames - 30
+                    new_boxes = []
+                    active_read_file = False
+                    if use_saved_boxes and fileBoxes is not None and box_idx < len(fileBoxes):
+                        new_boxes = fileBoxes[box_idx]
+                        active_read_file = True
 
-                self.json_encoder.feed(self.camera_id,self.no_of_frames -29,new_frames_list,self.frame_width,self.frame_height,self.read_file,new_boxes,self.city,self.district_no)
-                # current_time = time() - t
-                # sleep(max(1-current_time,0))
-                # sleep(0.5)
-                print(int(self.no_of_frames/30))
-                # sleep(20)
-                # t = time()
-            if self.no_of_frames %30 == 0:
-                current_time = time() - t
-                print(max(1 - current_time, 0))
-                # sleep((max(1-current_time,0))/2)
-                t = time()
-
-
-
-
-
-
+                    self.json_encoder.feed(
+                        self.camera_id,
+                        self.no_of_frames - 29,
+                        new_frames_list,
+                        self.frame_width,
+                        self.frame_height,
+                        active_read_file,
+                        new_boxes,
+                        self.city,
+                        self.district_no,
+                    )
+                    self._emit_status(
+                        f"Cam #{self.camera_id}: sent window starting frame {self.no_of_frames - 29} "
+                        f"({'pre-saved boxes' if active_read_file else 'live detection'})"
+                    )
+                if self.no_of_frames % 30 == 0:
+                    current_time = time() - t
+                    print(max(1 - current_time, 0))
+                    t = time()
+        finally:
+            cap.release()
+            self._emit_status(f"Stream finished ({self.no_of_frames} frames processed).")

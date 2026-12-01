@@ -11,35 +11,33 @@ class DatabaseConnection:
 
     def connect(self):
         BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-        db_path = os.path.join(BASE_DIR, "Argus_DB.db")
+        db_path = os.path.join(BASE_DIR, "VigilRoad_DB.db")
         self.conn = sqlite3.connect(db_path)
         self.cursor = self.conn.cursor()
 
     def close(self):
         self.conn.close()
-    def execute(self,query):
+    def execute(self, query, params=()):
         self.connect()
-        self.cursor.execute(query)
+        self.cursor.execute(query, params)
         self.conn.commit()
         self.close()
-    def insertSavedFramesVid(self,camera_id,starting_frame_id):
-        query = "INSERT INTO SavedFrames (camera_id,frame_id) VALUES("+str(camera_id)+","+str(starting_frame_id)+")"
-        self.execute(query)
 
+    def insertSavedFramesVid(self, camera_id, starting_frame_id):
+        query = "INSERT INTO SavedFrames (camera_id,frame_id) VALUES(?,?)"
+        self.execute(query, (int(camera_id), int(starting_frame_id)))
 
-    def insertCrashFramesVid(self,camera_id,starting_frame_id,from_no,city,district_no):
+    def insertCrashFramesVid(self, camera_id, starting_frame_id, from_no, city, district_no):
         if from_no > 5:
             print("helllo")
-        query = "INSERT INTO CrashFrames (camera_id,frame_id,from_no,city,district,crash_time) VALUES("+str(camera_id)+", "+str(starting_frame_id)+","+str(from_no)+",\""+city+"\",\""+district_no+"\",datetime('now'))"
-        self.execute(query)
+        query = "INSERT INTO CrashFrames (camera_id,frame_id,from_no,city,district,crash_time) VALUES(?,?,?,?,?,datetime('now'))"
+        self.execute(query, (int(camera_id), int(starting_frame_id), int(from_no), str(city), str(district_no)))
 
-
-    def updateCrashFramesVid(self,camera_id,starting_frame_id,from_no):
+    def updateCrashFramesVid(self, camera_id, starting_frame_id, from_no):
         if from_no > 5:
             print("helllo")
-        query = "Update CrashFrames set from_no = "+str(from_no)+" Where camera_id = "+str(camera_id)+" and frame_id = "+str(starting_frame_id)
-        print(query)
-        self.execute(query)
+        query = "Update CrashFrames set from_no = ? Where camera_id = ? and frame_id = ?"
+        self.execute(query, (int(from_no), int(camera_id), int(starting_frame_id)))
 
     def deleteCrashFramesVid(self):
         query = "DELETE FROM CrashFrames Where from_no >=5"
@@ -66,19 +64,24 @@ class DatabaseConnection:
         self.conn.close()
         return result
 
-    def selectCrashFramesList(self,dic):
+    def selectCrashFramesList(self, dic):
         self.connect()
-        array = []
-        if CITY in dic:
-            array.append("city = \""+dic[CITY]+"\"")
-        if DISTRICT in dic:
-            array.append("district = \""+dic[DISTRICT]+"\"")
+        clauses = []
+        params = []
+        if CITY in dic and dic[CITY]:
+            clauses.append("LOWER(city) LIKE LOWER(?)")
+            params.append(f"%{dic[CITY].strip()}%")
+        if DISTRICT in dic and dic[DISTRICT]:
+            clauses.append("LOWER(district) LIKE LOWER(?)")
+            params.append(f"%{dic[DISTRICT].strip()}%")
         if START_DATE in dic:
-            array.append("crash_time BETWEEN \""+dic[START_DATE]+" "+dic[START_TIME]+"\" AND \""+dic[END_DATE]+" "+dic[END_TIME]+"\"")
-        where = ' AND '.join(array)
+            clauses.append("crash_time BETWEEN ? AND ?")
+            params.append(f"{dic[START_DATE]} {dic[START_TIME]}")
+            params.append(f"{dic[END_DATE]} {dic[END_TIME]}")
+        where = " AND ".join(clauses) if clauses else "1=1"
 
-        query = "SELECT camera_id,frame_id,city,district,crash_time from CrashFrames Where "+where+" ORDER BY crash_time DESC "
-        result = self.cursor.execute(query).fetchall()
+        query = f"SELECT camera_id,frame_id,city,district,crash_time from CrashFrames Where {where} ORDER BY crash_time DESC"
+        result = self.cursor.execute(query, params).fetchall()
         self.conn.close()
         return result
 

@@ -1,31 +1,138 @@
+import os
 import sys
-from PyQt5.QtWidgets import *
-from PyQt5.QtGui import *
-from PyQt5.QtCore import *
 import cv2
-import time
 import zmq
-from numpy.core.multiarray import ndarray
+from numpy import ndarray
 from pygame import mixer
+from PyQt5.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QDateEdit,
+    QDialog,
+    QFrame,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLayout,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPushButton,
+    QTimeEdit,
+    QVBoxLayout,
+    QWidget,
+)
+from PyQt5.QtGui import QColor, QDesktopServices, QFont, QIcon, QImage, QPixmap
+from PyQt5.QtCore import QDate, QSize, Qt, QTime, QThread, QUrl, QObject, pyqtSignal, pyqtSlot
 
 from System.Data.CONSTANTS import *
 from System.Controller.JsonEncoder import JsonEncoder
+
+
+def bgr_to_pixmap(img, max_w=None, max_h=None):
+    if not isinstance(img, ndarray) or img.size == 0:
+        img = cv2.imread(os.path.join("UI", "notfound.png"))
+    if img is None:
+        return QPixmap()
+    rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+    h, w, ch = rgb.shape
+    qimg = QImage(rgb.data, w, h, ch * w, QImage.Format_RGB888).copy()
+    pix = QPixmap.fromImage(qimg)
+    if max_w and max_h:
+        pix = pix.scaled(max_w, max_h, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    return pix
+
+
+class LiveAlertDialog(QDialog):
+    def __init__(self, payload, on_play_video, parent=None):
+        super().__init__(parent)
+        self.payload = payload
+        self.on_play_video = on_play_video
+        cam_id = payload.get(CAMERA_ID)
+        frame_id = payload.get(STARTING_FRAME_ID)
+        city = payload.get(CITY, "Unknown")
+        district = payload.get(DISTRICT, "Unknown")
+        crash_time = payload.get(CRASH_TIME, "")
+        dims = payload.get(CRASH_DIMENTIONS) or []
+        photo_path = payload.get(ALERT_PHOTO_PATH)
+
+        self.setWindowTitle(f"VigilRoad LIVE ALERT — Cam #{cam_id} (Frame #{frame_id})")
+        self.setWindowIcon(QIcon(os.path.join("UI", "icon.png")))
+        self.setMinimumWidth(560)
+        self.setStyleSheet("background-color: #0f172a; color: #f8fafc;")
+
+        layout = QVBoxLayout(self)
+
+        banner = QLabel(f"CRASH DETECTED  |  CAM #{cam_id}  |  LIVE FRAME #{frame_id}")
+        banner.setAlignment(Qt.AlignCenter)
+        banner.setStyleSheet(
+            "background-color: #dc2626; color: #ffffff; font-weight: bold; "
+            "font-size: 14px; padding: 8px; border-radius: 6px;"
+        )
+        layout.addWidget(banner)
+
+        photo_label = QLabel()
+        photo_label.setAlignment(Qt.AlignCenter)
+        photo_label.setStyleSheet("border: 2px solid #ef4444; background-color: #020617; padding: 4px;")
+        photo_label.setPixmap(bgr_to_pixmap(payload.get(CRASH_PIC), 520, 420))
+        layout.addWidget(photo_label)
+
+        box_txt = str(dims) if dims else "Annotated on frame"
+        meta = QLabel(
+            f"<b>Location:</b> {city}, {district}<br>"
+            f"<b>Live Frame #:</b> {frame_id} &nbsp;&nbsp;|&nbsp;&nbsp; <b>Camera ID:</b> {cam_id}<br>"
+            f"<b>Crash Box [x1, y1, x2, y2]:</b> {box_txt}<br>"
+            f"<b>Timestamp (UTC):</b> {crash_time}<br>"
+            f"<b>Saved Photo:</b> {photo_path or 'In-memory alert'}"
+        )
+        meta.setWordWrap(True)
+        meta.setStyleSheet("background-color: #1e293b; padding: 10px; border-radius: 6px; font-size: 12px;")
+        layout.addWidget(meta)
+
+        btns = QHBoxLayout()
+        play_btn = QPushButton("Play Annotated Crash Clip")
+        play_btn.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 8px 14px; border-radius: 5px;")
+        play_btn.clicked.connect(lambda: self.on_play_video(int(cam_id), int(frame_id)))
+        btns.addWidget(play_btn)
+
+        if photo_path and os.path.exists(photo_path):
+            open_btn = QPushButton("Open Photo File")
+            open_btn.setStyleSheet("background-color: #334155; color: white; padding: 8px 14px; border-radius: 5px;")
+            open_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(photo_path)))
+            btns.addWidget(open_btn)
+
+        close_btn = QPushButton("Dismiss")
+        close_btn.setStyleSheet("background-color: #475569; color: white; padding: 8px 14px; border-radius: 5px;")
+        close_btn.clicked.connect(self.close)
+        btns.addWidget(close_btn)
+        layout.addLayout(btns)
+
 
 class WorkerThread(QObject):
     receive = pyqtSignal(dict)
 
     def __init__(self):
         super().__init__()
-        context = zmq.Context()
-        self.socket = context.socket(zmq.REP)
-        self.socket.bind("tcp://"+GUIIP+":"+str(GUIPORT))
+        self.running = True
+        self.context = zmq.Context()
+        self.socket = self.context.socket(zmq.REP)
+        self.socket.setsockopt(zmq.RCVTIMEO, 500)
+        self.socket.bind("tcp://" + GUIIP + ":" + str(GUIPORT))
 
     @pyqtSlot()
     def run(self):
-        while True:
-            message = self.socket.recv_pyobj()  # receive a message json
-            self.socket.send_pyobj("")
-            self.receive.emit(message)
+        while self.running:
+            try:
+                message = self.socket.recv_pyobj()
+                self.socket.send_pyobj("")
+                self.receive.emit(message)
+            except zmq.Again:
+                continue
+            except Exception as exc:
+                print(f"GUI WorkerThread error: {exc}")
+        self.socket.close()
 
 
 class SearchForm(QWidget):
@@ -33,226 +140,345 @@ class SearchForm(QWidget):
         super().__init__()
 
         self.encoder = JsonEncoder()
+        self.records_by_row = []
+        self.selected_record = None
+        self.alert_dialogs = []
 
-        self.setWindowIcon(QIcon('UI\\icon.png'))
-        self.setStyleSheet("background-color: #D3D3D3;")
-        self.setWindowTitle('Argus - User Interface')
-        # self.setStyleSheet(open('style.css').read())
-
-        # self.setGeometry(330, 150, 731, 438)
-        self.setGeometry(350, 50, 760, 850)
-        # self.setWindowFlags(Qt.FramelessWindowHint)
-
-        oImage = QImage("UI\\Untitled.png")
-        sImage = oImage.scaled(QSize(300, 200))  # resize Image to widgets size
-        palette = QPalette()
-        palette.setBrush(QPalette.Window, QBrush(sImage))
-        self.setPalette(palette)
+        self.setWindowIcon(QIcon(os.path.join("UI", "icon.png")))
+        self.setWindowTitle("VigilRoad - Control Center")
+        self.resize(1160, 760)
+        self.setStyleSheet(
+            "QWidget { background-color: #f1f5f9; color: #0f172a; font-family: 'Segoe UI', Arial; }"
+            "QGroupBox { font-weight: bold; border: 1px solid #cbd5e1; border-radius: 6px; margin-top: 8px; padding-top: 10px; background: #ffffff; }"
+            "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }"
+            "QPushButton { background-color: #0284c7; color: #ffffff; font-weight: bold; border-radius: 5px; padding: 6px 12px; }"
+            "QPushButton:hover { background-color: #0369a1; }"
+            "QLineEdit, QDateEdit, QTimeEdit { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; padding: 4px; }"
+        )
 
         self.worker = WorkerThread()
         self.workerThread = QThread()
-        self.workerThread.started.connect(self.worker.run)  # Init worker run() at startup (optional)
-        self.worker.receive.connect(self.decode)           # Connect your signals/slots
-        self.worker.moveToThread(self.workerThread)         # Move the Worker object to the Thread object
+        self.workerThread.started.connect(self.worker.run)
+        self.worker.receive.connect(self.decode)
+        self.worker.moveToThread(self.workerThread)
         self.workerThread.start()
 
-        self.make_lable('Date', 60, 0, 61, 41, True, 12)
-        self.make_lable('From', 10, 40, 41, 21, True, 10)
-        self.make_lable('To', 10, 70, 41, 21, True, 10)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(12, 12, 12, 12)
+        root.setSpacing(10)
 
-        self.make_lable('Time', 250, 0, 61, 41, True, 12)
-        self.make_lable('From', 190, 40, 41, 21, True, 10)
-        self.make_lable('To', 190, 70, 41, 21, True, 10)
+        # Header + Search filters
+        header_box = QFrame()
+        header_box.setStyleSheet("background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px;")
+        header_layout = QHBoxLayout(header_box)
 
-        self.make_lable('Location', 430, 0, 95, 41, True, 12)
-        self.make_lable('City', 365, 40, 50, 21, True, 10)
-        self.make_lable('District', 365, 70, 62, 21, True, 10)
+        logo_lbl = QLabel()
+        logo_pix = QPixmap(os.path.join("UI", "logo.png"))
+        if not logo_pix.isNull():
+            logo_lbl.setPixmap(logo_pix.scaled(210, 80, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        header_layout.addWidget(logo_lbl)
 
-        self.startDate = QDateEdit(self)
-        self.startDate.setDisplayFormat('dd/MM/yyyy')
-        self.startDate.move(50, 40)
-        self.startDate.resize(110, 22)
-        self.startDate.setDate(QDate.fromString('01/01/2015', "dd/MM/yyyy"))
-        self.endDate = QDateEdit(self)
-        self.endDate.setDisplayFormat('dd/MM/yyyy')
-        self.endDate.move(50, 70)
-        self.endDate.resize(110, 22)
-        self.endDate.setDate(QDate.fromString('01/01/2015', "dd/MM/yyyy"))
+        filter_grid = QGridLayout()
+        filter_grid.addWidget(QLabel("<b>Date From</b>"), 0, 0)
+        self.startDate = QDateEdit()
+        self.startDate.setDisplayFormat("dd/MM/yyyy")
+        self.startDate.setCalendarPopup(True)
+        self.startDate.setDate(QDate.fromString("01/01/2015", "dd/MM/yyyy"))
+        filter_grid.addWidget(self.startDate, 0, 1)
 
-        self.startTime = QTimeEdit(self)
-        self.startTime.setDisplayFormat('hh:mm')
-        self.startTime.move(230, 40)
-        self.startTime.resize(110, 22)
-        self.endTime = QTimeEdit(self)
-        self.endTime.setDisplayFormat('hh:mm')
-        self.endTime.move(230, 70)
-        self.endTime.resize(110, 22)
+        filter_grid.addWidget(QLabel("<b>Date To</b>"), 1, 0)
+        self.endDate = QDateEdit()
+        self.endDate.setDisplayFormat("dd/MM/yyyy")
+        self.endDate.setCalendarPopup(True)
+        self.endDate.setDate(QDate.currentDate())
+        filter_grid.addWidget(self.endDate, 1, 1)
 
-        self.city = QLineEdit(self)
-        self.city.move(430, 40)
-        self.city.resize(110, 22)
+        filter_grid.addWidget(QLabel("<b>Time From</b>"), 0, 2)
+        self.startTime = QTimeEdit()
+        self.startTime.setDisplayFormat("hh:mm")
+        self.startTime.setTime(QTime(0, 0))
+        filter_grid.addWidget(self.startTime, 0, 3)
 
-        self.loc = QLineEdit(self)
-        self.loc.move(430, 70)
-        self.loc.resize(110, 22)
+        filter_grid.addWidget(QLabel("<b>Time To</b>"), 1, 2)
+        self.endTime = QTimeEdit()
+        self.endTime.setDisplayFormat("hh:mm")
+        self.endTime.setTime(QTime(23, 59))
+        filter_grid.addWidget(self.endTime, 1, 3)
 
-        search = QPushButton(self)
-        search.setText('Search')
-        search.move(560, 10)
-        search.resize(71, 51)
-        search.clicked.connect(self.searchClicked)
+        filter_grid.addWidget(QLabel("<b>City</b>"), 0, 4)
+        self.city = QLineEdit()
+        self.city.setPlaceholderText("e.g. Cairo, Shibin El Kom")
+        filter_grid.addWidget(self.city, 0, 5)
 
-        recent = QPushButton(self)
-        recent.setText('Recent')
-        recent.move(560, 70)
-        recent.resize(71, 25)
-        recent.clicked.connect(self.recentlyClicked)
+        filter_grid.addWidget(QLabel("<b>District</b>"), 1, 4)
+        self.loc = QLineEdit()
+        self.loc.setPlaceholderText("e.g. District 1")
+        filter_grid.addWidget(self.loc, 1, 5)
 
-        self.results = QListWidget(self)
-        self.results.move(20, 115)
-        self.results.resize(720, 720)
+        search_btn = QPushButton("Search")
+        search_btn.clicked.connect(self.searchClicked)
+        filter_grid.addWidget(search_btn, 0, 6)
+
+        recent_btn = QPushButton("Recent")
+        recent_btn.setStyleSheet("background-color: #334155; color: #ffffff; font-weight: bold; border-radius: 5px; padding: 6px 12px;")
+        recent_btn.clicked.connect(self.recentlyClicked)
+        filter_grid.addWidget(recent_btn, 1, 6)
+
+        header_layout.addLayout(filter_grid, stretch=1)
+        root.addWidget(header_box)
+
+        # Main split body
+        body = QHBoxLayout()
+        body.setSpacing(12)
+
+        # Left: Crash records feed
+        list_group = QGroupBox("Crash Records & Live Alert Feed (Click to inspect photo, double-click to play video)")
+        list_layout = QVBoxLayout(list_group)
+        self.results = QListWidget()
+        self.results.setStyleSheet("background-color: #e2e8f0; border: 1px solid #cbd5e1; border-radius: 6px;")
+        self.results.itemClicked.connect(self.onItemSelected)
         self.results.itemDoubleClicked.connect(self.listwidgetClicked)
-        self.results.setStyleSheet("background-color: #C0C0C0;")
+        list_layout.addWidget(self.results)
+        body.addWidget(list_group, stretch=5)
 
-        widgetText = QLabel(self)
-        widgetText.move(650, 15)
-        img = QImage("UI\\logo.png")
-        img.convertToFormat(QImage.Format_ARGB32)
-        pixmap = QPixmap(img)
-        pixmap = pixmap.scaled(124, 84, Qt.KeepAspectRatio)
-        widgetText.setPixmap(pixmap)
+        # Right: Live Alert Photo & Location Inspector
+        inspector = QGroupBox("Live Crash Photo & Location Inspector")
+        insp_layout = QVBoxLayout(inspector)
 
-        # self.appendToList(list=True)
-        # self.appendToList(list=False)
-        print("hello")
+        self.alert_banner = QLabel("Waiting for live crash alerts or select a record...")
+        self.alert_banner.setAlignment(Qt.AlignCenter)
+        self.alert_banner.setStyleSheet(
+            "background-color: #1e293b; color: #e2e8f0; font-weight: bold; padding: 8px; border-radius: 6px;"
+        )
+        insp_layout.addWidget(self.alert_banner)
+
+        self.preview_photo = QLabel("No photo selected")
+        self.preview_photo.setAlignment(Qt.AlignCenter)
+        self.preview_photo.setMinimumSize(460, 360)
+        self.preview_photo.setStyleSheet("background-color: #0f172a; color: #94a3b8; border-radius: 6px;")
+        insp_layout.addWidget(self.preview_photo, stretch=1)
+
+        self.meta_label = QLabel("Select any crash row or wait for a live detection.")
+        self.meta_label.setWordWrap(True)
+        self.meta_label.setStyleSheet(
+            "background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px; font-size: 12px;"
+        )
+        insp_layout.addWidget(self.meta_label)
+
+        action_row = QHBoxLayout()
+        self.auto_popup_chk = QCheckBox("Auto-popup alert photo on crash")
+        self.auto_popup_chk.setChecked(True)
+        action_row.addWidget(self.auto_popup_chk)
+        action_row.addStretch()
+
+        self.play_btn = QPushButton("Play Crash Clip")
+        self.play_btn.clicked.connect(self.playSelectedVideo)
+        action_row.addWidget(self.play_btn)
+
+        self.open_photo_btn = QPushButton("Open Photo File")
+        self.open_photo_btn.setStyleSheet("background-color: #475569; color: #ffffff; font-weight: bold; border-radius: 5px; padding: 6px 12px;")
+        self.open_photo_btn.clicked.connect(self.openSelectedPhoto)
+        action_row.addWidget(self.open_photo_btn)
+
+        insp_layout.addLayout(action_row)
+        body.addWidget(inspector, stretch=5)
+
+        root.addLayout(body, stretch=1)
+
         self.recentlyClicked()
 
-    def listwidgetClicked(self, item):
-        item = self.results.itemWidget(item)
-        info = item.children()[-1]
-        startFrameID, cameraID = info.text().split(',')
-        print(startFrameID, cameraID)
-        self.encoder.requestVideo(camera_id=int(cameraID), starting_frame_id=int(startFrameID))
-        return
+    def closeEvent(self, event):
+        self.worker.running = False
+        self.workerThread.quit()
+        self.workerThread.wait(1500)
+        super().closeEvent(event)
 
+    def _play_siren(self):
+        try:
+            if not mixer.get_init():
+                mixer.init()
+            mixer.music.load(os.path.join("UI", "siren.mp3"))
+            mixer.music.play()
+        except Exception as exc:
+            print(f"Audio alert skipped: {exc}")
+
+    def _update_inspector(self, item_data, is_live=False):
+        self.selected_record = item_data
+        cam_id = item_data.get(CAMERA_ID)
+        frame_id = item_data.get(STARTING_FRAME_ID)
+        city = item_data.get(CITY, "Unknown")
+        district = item_data.get(DISTRICT, "Unknown")
+        crash_time = item_data.get(CRASH_TIME, "")
+        dims = item_data.get(CRASH_DIMENTIONS) or []
+        photo_path = item_data.get(ALERT_PHOTO_PATH)
+
+        if is_live:
+            self.alert_banner.setText(f"LIVE CRASH ALERT — CAM #{cam_id} | FRAME #{frame_id}")
+            self.alert_banner.setStyleSheet(
+                "background-color: #dc2626; color: #ffffff; font-weight: bold; padding: 8px; border-radius: 6px;"
+            )
+        else:
+            self.alert_banner.setText(f"Record Preview — Cam #{cam_id} | Frame #{frame_id}")
+            self.alert_banner.setStyleSheet(
+                "background-color: #0f172a; color: #38bdf8; font-weight: bold; padding: 8px; border-radius: 6px;"
+            )
+
+        self.preview_photo.setPixmap(bgr_to_pixmap(item_data.get(CRASH_PIC), 500, 390))
+        box_txt = str(dims) if dims else "See frame annotation / video"
+        self.meta_label.setText(
+            f"<b>Camera ID:</b> {cam_id} &nbsp;&nbsp;|&nbsp;&nbsp; <b>Live Frame #:</b> {frame_id}<br>"
+            f"<b>Location:</b> {city}, {district}<br>"
+            f"<b>Crash Box [x1, y1, x2, y2]:</b> {box_txt}<br>"
+            f"<b>Timestamp (UTC):</b> {crash_time}<br>"
+            f"<b>Saved Alert Photo:</b> {photo_path or 'Placeholder (no saved clip for historical row)'}"
+        )
+
+    def onItemSelected(self, item):
+        row = self.results.row(item)
+        if 0 <= row < len(self.records_by_row):
+            self._update_inspector(self.records_by_row[row], is_live=False)
+
+    def playSelectedVideo(self):
+        if not self.selected_record:
+            return
+        self.encoder.requestVideo(
+            camera_id=int(self.selected_record[CAMERA_ID]),
+            starting_frame_id=int(self.selected_record[STARTING_FRAME_ID]),
+        )
+
+    def openSelectedPhoto(self):
+        if not self.selected_record:
+            return
+        photo_path = self.selected_record.get(ALERT_PHOTO_PATH)
+        if photo_path and os.path.exists(photo_path):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(photo_path))
+        else:
+            QMessageBox.information(
+                self,
+                "No Saved Alert Photo",
+                "No annotated alert photo file exists on disk for this record yet.",
+            )
+
+    def listwidgetClicked(self, item):
+        row = self.results.row(item)
+        if 0 <= row < len(self.records_by_row):
+            rec = self.records_by_row[row]
+            self.encoder.requestVideo(camera_id=int(rec[CAMERA_ID]), starting_frame_id=int(rec[STARTING_FRAME_ID]))
 
     def searchClicked(self):
-        city = None
-        district = None
-
-        if self.city.text() != '':
-            city = self.city.text()
-        if self.loc.text() != '':
-            district = self.loc.text()
-
-        self.encoder.requestData(self.startDate.text(), self.endDate.text(), self.startTime.text(), self.endTime.text(),
-                                 city, district)
+        city = self.city.text().strip() or None
+        district = self.loc.text().strip() or None
+        self.encoder.requestData(
+            self.startDate.text(),
+            self.endDate.text(),
+            self.startTime.text(),
+            self.endTime.text(),
+            city,
+            district,
+        )
 
     def recentlyClicked(self):
         self.encoder.getRecentCrashes()
 
+    def appendToList(self, item_data, is_history=True):
+        ID = item_data.get(CAMERA_ID, 0)
+        Image = item_data.get(CRASH_PIC)
+        Date = item_data.get(CRASH_TIME, "")
+        City = item_data.get(CITY, "Unknown")
+        Location = item_data.get(DISTRICT, "Unknown")
+        startFrame = item_data.get(STARTING_FRAME_ID, 0)
 
-    def appendToList(self, ID=3, Image=None, Date='a', Time='d', City='f', Location='g', startFrame=1, list=True):
         itemN = QListWidgetItem()
         widget = QWidget()
+        widget.setStyleSheet("background-color: transparent;")
 
         widgetText = QLabel()
-        if not isinstance(Image,ndarray) :
-            img = cv2.imread('UI\\notfound.png')
-        else:
-            img = Image
-        img = cv2.resize(img, (120, 100), interpolation=cv2.INTER_AREA)
-        height, width, channel = img.shape
-        bytesPerLine = 3 * width
-        qImg = QImage(img.data, width, height, bytesPerLine, QImage.Format_BGR888)
-        pixmap = QPixmap(qImg)
-        widgetText.setPixmap(pixmap)
-        widgetText.resize(20, 20)
-
-        startFrameID = QLabel()
-        startFrameID.setText(str(startFrame)+','+str(ID))
-        startFrameID.hide()
-        print(startFrameID.text())
+        widgetText.setPixmap(bgr_to_pixmap(Image, 115, 86))
 
         info = QLabel()
-        font = QFont('SansSerif', 9)
+        font = QFont("Segoe UI", 9)
         font.setBold(True)
         info.setFont(font)
-        info.setText('  Cam: ' + str(ID) + ' | ' + str(Date) + ' | ' + str(City)
-                     + ', ' + str(Location))
+        prefix = "[LIVE ALERT] " if not is_history else ""
+        info.setText(
+            f"{prefix}Cam #{ID} | Frame #{startFrame}\n"
+            f"{City}, {Location}\n"
+            f"{Date}"
+        )
+
         widgetLayout = QHBoxLayout()
+        widgetLayout.setContentsMargins(6, 4, 6, 4)
         widgetLayout.addWidget(widgetText)
+        widgetLayout.addSpacing(8)
         widgetLayout.addWidget(info)
-        widgetLayout.addWidget(startFrameID)
         widgetLayout.addStretch()
         widgetLayout.setSizeConstraint(QLayout.SetFixedSize)
         widget.setLayout(widgetLayout)
-        widget.setStyleSheet("background-color: none;")
-        # widget.paintEvent()
+
         itemN.setSizeHint(widget.sizeHint())
-        if list:
+        if is_history:
+            self.records_by_row.append(item_data)
             self.results.addItem(itemN)
             self.results.setItemWidget(itemN, widget)
-
         else:
-            mixer.init()
-            mixer.music.load('UI\\siren.mp3')
-            mixer.music.play()
-
-            itemN.setBackground(QColor('#7fc97f'))
+            self._play_siren()
+            itemN.setBackground(QColor("#86efac"))
+            self.records_by_row.insert(0, item_data)
             self.results.insertItem(0, itemN)
             self.results.setItemWidget(itemN, widget)
-            self.results.scrollToTop()
-
-
-
-    def make_lable(self, text, x, y, width, height, bold=False, font=12):
-        label = QLabel(self)
-        label.setText(text)
-        label.move(x, y)
-        label.resize(width, height)
-        font = QFont('SansSerif', font)
-        if bold:
-            font.setBold(True)
-        label.setFont(font)
-        # label.setStyleSheet(open('style.css').read())
-
-        return label
+            self.results.setCurrentRow(0)
+            self._update_inspector(item_data, is_live=True)
+            if self.auto_popup_chk.isChecked():
+                dlg = LiveAlertDialog(
+                    item_data,
+                    lambda cid, fid: self.encoder.requestVideo(camera_id=cid, starting_frame_id=fid),
+                    parent=self,
+                )
+                dlg.show()
+                dlg.raise_()
+                self.alert_dialogs.append(dlg)
 
     def playVideo(self, video):
-        for i in range(len(video)):
-            cv2.imshow('Frame', video[i])
-            if cv2.waitKey(31) & 0xFF == ord('q'):
+        if not video:
+            QMessageBox.information(
+                self,
+                "Clip Not Available",
+                "No saved crash video clip (.avi) exists on disk for this record.\n"
+                "Pre-populated 2021 sample rows only store metadata until you process a video live.",
+            )
+            return
+        for frame in video:
+            cv2.imshow("VigilRoad - Crash Clip Playback (press q to close)", frame)
+            if cv2.waitKey(31) & 0xFF == ord("q"):
                 break
         cv2.destroyAllWindows()
-
-
-
-
 
     def decode(self, msg):
         func = msg[FUNCTION]
 
         if func == REP_QUERY:
             self.results.clear()
-            list = msg[LIST_OF_CRASHES]
-            for item in list:
-                self.appendToList(ID=item[CAMERA_ID], Image=item[CRASH_PIC], Date=item[CRASH_TIME], Time=item[CRASH_TIME],
-                                  City=item[CITY], Location=item[DISTRICT], startFrame=item[STARTING_FRAME_ID], list=True)
+            self.records_by_row = []
+            items = msg[LIST_OF_CRASHES]
+            for item in items:
+                self.appendToList(item, is_history=True)
+            if self.records_by_row:
+                self.results.setCurrentRow(0)
+                self._update_inspector(self.records_by_row[0], is_live=False)
             return
 
         if func == NOTIFICATION:
-            self.appendToList(ID=msg[CAMERA_ID], Image=msg[CRASH_PIC], Date=msg[CRASH_TIME], Time=msg[CRASH_TIME],
-                              City=msg[CITY], Location=msg[DISTRICT], startFrame=msg[STARTING_FRAME_ID], list=False)
+            self.appendToList(msg, is_history=False)
             return
 
         if func == REP_VIDEO:
             self.playVideo(msg[FRAMES])
             return
 
+
 if __name__ == "__main__":
     app = QApplication(sys.argv)
-    app.setStyle('Fusion')
+    app.setStyle("Fusion")
     form = SearchForm()
     form.show()
     sys.exit(app.exec_())

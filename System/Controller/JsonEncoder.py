@@ -155,7 +155,7 @@ class JsonEncoder:
         self.send(GUIIP,GUIPORT,sendingMsg)
 
 
-    def sendNotification(self,camera_id,frame_id,city,district,crash_time,crash_pic):
+    def sendNotification(self,camera_id,frame_id,city,district,crash_time,crash_pic,crash_dimensions=None,alert_photo_path=None):
         func = NOTIFICATION
         sendingMsg = {FUNCTION:func,
             CAMERA_ID: camera_id,
@@ -163,7 +163,9 @@ class JsonEncoder:
             CITY: city,
             DISTRICT: district,
             CRASH_TIME: crash_time,
-            CRASH_PIC: crash_pic
+            CRASH_PIC: crash_pic,
+            CRASH_DIMENTIONS: crash_dimensions or [],
+            ALERT_PHOTO_PATH: alert_photo_path
         }
         self.send(GUIIP, GUIPORT, sendingMsg) #change the address later
 

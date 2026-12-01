@@ -2,7 +2,8 @@ import os
 import re
 
 import cv2
-from datetime import datetime
+import numpy as np
+from datetime import datetime, timezone
 
 from System.Controller.JsonEncoder import JsonEncoder
 from System.Data.CONSTANTS import *
@@ -52,6 +53,7 @@ class Master:
             if not ret:
                 break
             frames.append(frame)
+        cap.release()
         return frames
 
 
@@ -121,15 +123,90 @@ class Master:
         print("Sending Crash Has occured...")
         no_of_from_no = self.recordCrash(camera_id,starting_frame_id,crash_dimentions)
         self.database.insertCrashFramesVid(camera_id,starting_frame_id,PRE_FRAMES_NO+1,city,district_no)
-        self.sendNotification(camera_id,starting_frame_id,city,district_no)
+        self.sendNotification(camera_id,starting_frame_id,city,district_no,crash_dimentions)
 
-    def sendNotification(self,camera_id,starting_frame_id,city,district_no):
+    def _alertPhotoPath(self, camera_id, starting_frame_id):
+        return os.path.join("saved_crash_photos", f"({camera_id})_{starting_frame_id}.jpg")
+
+    def createAlertPhoto(self, camera_id, starting_frame_id, crash_dimensions, city, district_no, timestamp):
+        frames = self.getVideoFrames(camera_id, starting_frame_id, False)
+        if not frames:
+            frames = self.getVideoFrames(camera_id, starting_frame_id, True)
+        if not frames:
+            return None, None
+
+        frame = frames[min(len(frames) - 1, len(frames) // 2)].copy()
+        h, w = frame.shape[:2]
+
+        if crash_dimensions and len(crash_dimensions) == 4:
+            xmin, ymin, xmax, ymax = [int(v) for v in crash_dimensions]
+            cv2.rectangle(frame, (xmin, ymin), (xmax, ymax), (0, 0, 255), 3)
+            label_y = max(24, ymin - 8)
+            cv2.rectangle(frame, (xmin, max(0, label_y - 20)), (min(w, xmin + 175), label_y + 4), (0, 0, 220), -1)
+            cv2.putText(frame, "CRASH DETECTED", (xmin + 4, label_y - 2), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 2)
+
+        top_bar = np.zeros((32, w, 3), dtype=np.uint8)
+        top_bar[:] = (15, 23, 42)
+        cv2.putText(
+            top_bar,
+            f"VigilRoad ALERT | CAM #{camera_id} | Frame #{starting_frame_id}",
+            (10, 22),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.52,
+            (56, 189, 248),
+            1,
+            cv2.LINE_AA,
+        )
+
+        bot_bar = np.zeros((42, w, 3), dtype=np.uint8)
+        bot_bar[:] = (15, 23, 42)
+        box_txt = f"Box: {list(map(int, crash_dimensions))}" if crash_dimensions else "Box: N/A"
+        cv2.putText(
+            bot_bar,
+            f"Location: {city}, {district_no}",
+            (10, 17),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.46,
+            (248, 250, 252),
+            1,
+            cv2.LINE_AA,
+        )
+        cv2.putText(
+            bot_bar,
+            f"{box_txt} | {timestamp} UTC",
+            (10, 35),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.42,
+            (203, 213, 225),
+            1,
+            cv2.LINE_AA,
+        )
+
+        annotated = np.vstack([top_bar, frame, bot_bar])
+        os.makedirs("saved_crash_photos", exist_ok=True)
+        photo_path = self._alertPhotoPath(camera_id, starting_frame_id)
+        cv2.imwrite(photo_path, annotated)
+        return annotated, os.path.abspath(photo_path)
+
+    def sendNotification(self,camera_id,starting_frame_id,city,district_no,crash_dimentions=None):
         jsonEncoder = JsonEncoder()
-        time =  str(datetime.utcnow().time()).split(".")[0]
-        date = str(datetime.utcnow().date())
-        date = date+ " "+ time
-        crash_pic = self.getCrashPhoto(camera_id,starting_frame_id)
-        jsonEncoder.sendNotification(camera_id,starting_frame_id,city,district_no,date, crash_pic)
+        now_utc = datetime.now(timezone.utc)
+        date = now_utc.strftime("%Y-%m-%d %H:%M:%S")
+        crash_pic, photo_path = self.createAlertPhoto(
+            camera_id, starting_frame_id, crash_dimentions, city, district_no, date
+        )
+        if crash_pic is None:
+            crash_pic = self.getCrashPhoto(camera_id, starting_frame_id)
+        jsonEncoder.sendNotification(
+            camera_id,
+            starting_frame_id,
+            city,
+            district_no,
+            date,
+            crash_pic,
+            crash_dimentions,
+            photo_path,
+        )
 
     def executeQuery(self, start_date, end_date, start_time, end_time, city, district):
         dic_of_query = {}
@@ -198,13 +275,15 @@ class Master:
                 continue
 
             crash_pic = self.getCrashPhoto(camera_id, frame_id)
+            photo_path = self._alertPhotoPath(camera_id, frame_id)
             sending_msg = {
                 CAMERA_ID: camera_id,
                 STARTING_FRAME_ID: frame_id,
                 CITY: city,
                 DISTRICT: district,
                 CRASH_TIME: crash_time,
-                CRASH_PIC: crash_pic
+                CRASH_PIC: crash_pic,
+                ALERT_PHOTO_PATH: os.path.abspath(photo_path) if os.path.exists(photo_path) else None,
             }
             list.append(sending_msg)
 
@@ -212,6 +291,12 @@ class Master:
         jsonEncoder.replyQuery(list)
 
     def getCrashPhoto(self,camera_id,starting_frame_id):
+        photo_path = self._alertPhotoPath(camera_id, starting_frame_id)
+        if os.path.exists(photo_path):
+            photo = cv2.imread(photo_path)
+            if photo is not None:
+                return photo
+
         folder = "saved_crash_vid"
 
         file_path = './'+folder+'/' + "(" + str(camera_id) + ") " + str(starting_frame_id) + '.avi'

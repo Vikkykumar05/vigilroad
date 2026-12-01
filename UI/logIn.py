@@ -4,14 +4,14 @@ from PyQt5.QtWidgets import QApplication, QWidget, QPushButton, QLabel, QLineEdi
 class kak(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('Argus')
+        self.setWindowTitle('VigilRoad')
         self.resize(500, 120)
 
 
 class LoginForm(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('Argus')
+        self.setWindowTitle('VigilRoad')
         self.resize(500, 120)
 
         layout = QGridLayout()
