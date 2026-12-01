@@ -174,7 +174,7 @@ class JsonEncoder:
         self.send(GUIIP, GUIPORT, msg, timeout_ms=1500)
 
     def getZoneStats(self):
-        self.send(MASTERIP, MASTERPORT, {FUNCTION: ZONE_STATS}, timeout_ms=3000)
+        self.send(MASTERIP, MASTERPORT, {FUNCTION: ZONE_STATS}, timeout_ms=10000)
 
     def replyZoneStats(self, stats_list, locations_map):
         sendingMsg = {
@@ -182,7 +182,7 @@ class JsonEncoder:
             STATS_LIST: stats_list,
             LOCATIONS_MAP: locations_map,
         }
-        self.send(GUIIP, GUIPORT, sendingMsg, timeout_ms=2500)
+        self.send(GUIIP, GUIPORT, sendingMsg, timeout_ms=5000)
 
     def getRecentCrashes(self,):
         func = RECENT_CRASHES

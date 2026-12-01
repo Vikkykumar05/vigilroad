@@ -188,16 +188,53 @@ class TestGuiOffscreen(unittest.TestCase):
         self.assertIsNotNone(rendered)
         self.assertEqual(rendered.shape, (360, 480, 3))
 
-        # Instantiate Camera Node and preview built-in demo
+        # Instantiate Camera Node, preview built-in demo, resize, and test re-upload
         cam = RunCamera.Client()
-        cam.loadVideo(os.path.join(ROOT_DIR, "Gif", "1506.gif"))
+        cam.show()
+        demo_1506 = os.path.join(ROOT_DIR, "Gif", "1506.gif")
+        cam.source_input.setText(demo_1506)
+        cam.loadVideo(demo_1506)
         self.assertIn("Ready", cam.status_label.text())
+        # Verify shrink & grow resizability
+        cam.resize(560, 460)
+        app.processEvents()
+        self.assertLessEqual(cam.width(), 600)
+        self.assertLessEqual(cam.height(), 500)
+        cam.resize(860, 700)
+        app.processEvents()
+
+        # Verify sequential multi-video re-upload & stream sequence isolation
+        with patch.object(RunCamera.CameraNode, "start"):
+            cam.sendToBk()
+            seq1 = cam._stream_seq
+            self.assertFalse(cam.process_btn.isEnabled())
+            self.assertTrue(cam.stop_btn.isEnabled())
+            # Old stream finishes after new stream starts -> must be ignored
+            cam.source_input.setText(os.path.join(ROOT_DIR, "Gif", "1513.gif"))
+            cam.cam_id_input.setText("1513")
+            cam.sendToBk()
+            seq2 = cam._stream_seq
+            self.assertEqual(seq2, seq1 + 1)
+            cam._set_status(seq1, "Stream finished (10 frames processed).")
+            self.assertFalse(cam.process_btn.isEnabled())  # seq1 ignored!
+            cam._set_status(seq2, "Stream finished (73 frames processed).")
+            self.assertTrue(cam.process_btn.isEnabled())   # seq2 enables re-upload!
+            self.assertFalse(cam.stop_btn.isEnabled())
         cam.close()
 
-        # Instantiate Control Center (patching initial ZMQ calls)
+        # Instantiate Control Center & test all interactive controls + resize
         with patch.object(RunGui.JsonEncoder, "getRecentCrashes"), \
-             patch.object(RunGui.JsonEncoder, "getZoneStats"):
+             patch.object(RunGui.JsonEncoder, "getZoneStats"), \
+             patch.object(RunGui.JsonEncoder, "requestData") as mock_req_data:
             gui = RunGui.SearchForm()
+            gui.show()
+            gui.resize(860, 560)
+            app.processEvents()
+            self.assertLessEqual(gui.width(), 900)
+            self.assertLessEqual(gui.height(), 600)
+            gui.resize(1180, 760)
+            app.processEvents()
+
             gui.decode({
                 "FUNCTION": "REP_ZONE_STATS",
                 "STATS_LIST": [("Cairo", "District 1", 5, "2026-12-01 10:00:00")],
@@ -221,7 +258,7 @@ class TestGuiOffscreen(unittest.TestCase):
             gui.show_boxes_chk.setChecked(False)
             gui.show_boxes_chk.setChecked(True)
             gui.auto_popup_chk.setChecked(False)
-            gui.siren_chk.setChecked(False)
+            gui.siren_chk.setChecked(True)
             gui.decode({
                 "FUNCTION": "NOTIFICATION",
                 "CAMERA_ID": 1506,
@@ -235,14 +272,36 @@ class TestGuiOffscreen(unittest.TestCase):
                 "EMAIL_STATUS": "Email trigger OFF",
             })
             self.assertEqual(gui.results.count(), 1)
-            gui.playVideo([blank, blank])
+            gui._stop_siren()
+
+            # Test Apply & Reset buttons
+            gui.search_btn.click()
+            self.assertTrue(mock_req_data.called)
+
+            # Test embedded clip player buttons & step
+            gui.playVideo([blank, blank, blank])
             self.assertTrue(gui.in_clip_mode)
-            gui._exit_clip_mode()
+            gui.clip_play_btn.click()
+            self.assertFalse(gui.clip_playing)
+            gui._step_clip(1)
+            self.assertEqual(gui.clip_idx, 1)
+            gui.back_live_btn.click()
             self.assertFalse(gui.in_clip_mode)
 
-            # Test tab switching via KPI email button
+            # Test ZoneAnalytics View & Route buttons
+            gui.tabs.setCurrentIndex(1)
+            act_widget = gui.zone_tab.table.cellWidget(0, 5)
+            self.assertIsNotNone(act_widget)
+            view_btn = act_widget.findChildren(type(gui.search_btn))[0]
+            self.assertEqual(view_btn.text(), "View")
+            view_btn.click()
+            self.assertEqual(gui.tabs.currentIndex(), 0)
+
+            # Test KPI Email button & Email tab controls
             gui.kpi_email.click()
             self.assertEqual(gui.tabs.currentWidget(), gui.email_tab)
+            gui.email_tab.show_pw_btn.click()
+            self.assertEqual(gui.email_tab.show_pw_btn.text(), "Hide")
             gui.close()
 
         app.processEvents()

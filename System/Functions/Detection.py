@@ -40,9 +40,8 @@ class Detection:
         bg = np.median(np.stack(grays, axis=0), axis=0).astype(np.uint8)
         diff = cv2.absdiff(grays[0], bg)
         _, thresh = cv2.threshold(diff, 22, 255, cv2.THRESH_BINARY)
-        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7))
-        mask = cv2.morphologyEx(thresh, cv2.MORPH_CLOSE, kernel, iterations=2)
-        mask = cv2.dilate(mask, kernel, iterations=1)
+        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+        mask = cv2.morphologyEx(thresh, cv2.MORPH_CLOSE, kernel, iterations=1)
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         boxes = []
         h, w = frames[0].shape[:2]

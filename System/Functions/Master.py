@@ -281,7 +281,8 @@ class Master:
         if len(end_time_array[1]) < 2:
             end_time_array[1] = "0" + end_time_array[1]
         start_time = start_time_array[0] + ":" + start_time_array[1] + ":00"
-        end_time = end_time_array[0] + ":" + end_time_array[1] + ":00"
+        end_secs = "59" if end_time_array[0] == "23" and end_time_array[1] == "59" else "00"
+        end_time = end_time_array[0] + ":" + end_time_array[1] + ":" + end_secs
         dic_of_query[START_DATE] = start_date
         dic_of_query[END_DATE] = end_date
         dic_of_query[START_TIME] = start_time
@@ -333,8 +334,9 @@ class Master:
                 return photo
 
         folder = "saved_crash_vid"
-
         file_path = './'+folder+'/' + "(" + str(camera_id) + ") " + str(starting_frame_id) + '.avi'
+        if not os.path.exists(file_path):
+            return None
         cap = cv2.VideoCapture(file_path)
         if cap == None:
             return None

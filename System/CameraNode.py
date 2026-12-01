@@ -67,10 +67,19 @@ class CameraNode(threading.Thread):
                 self._emit_status(f"No pre-saved boxes at {box_path}; using live vehicle detection.")
 
         source = self.file_path
+        is_live_stream = False
         if isinstance(source, str) and source.strip().isdigit():
             source = int(source.strip())
+            is_live_stream = True
+        elif isinstance(source, str) and source.strip().lower().startswith(("rtsp://", "http://", "https://")):
+            is_live_stream = True
 
         cap = cv2.VideoCapture(source)
+        if is_live_stream and cap.isOpened():
+            try:
+                cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            except Exception:
+                pass
         if not cap.isOpened():
             self._emit_status(f"Error: Could not open video/stream source: {self.file_path}")
             cap.release()
@@ -79,12 +88,18 @@ class CameraNode(threading.Thread):
         self._emit_status(f"Streaming Camera #{self.camera_id} ({self.city}, {self.district_no})...")
         frames = []
         t = time()
+        failed_reads = 0
 
         try:
             while not self.stop_event.is_set():
                 ret, frame = cap.read()
-                if not ret:
+                if not ret or frame is None:
+                    if is_live_stream and failed_reads < 15:
+                        failed_reads += 1
+                        self.stop_event.wait(0.05)
+                        continue
                     break
+                failed_reads = 0
                 frame = cv2.resize(frame, (self.frame_width, self.frame_height), interpolation=cv2.INTER_AREA)
                 frames.append(frame)
 
@@ -126,4 +141,7 @@ class CameraNode(threading.Thread):
                     t = time()
         finally:
             cap.release()
-            self._emit_status(f"Stream finished ({self.no_of_frames} frames processed).")
+            if self.stop_event.is_set():
+                self._emit_status(f"Stream stopped ({self.no_of_frames} frames processed).")
+            else:
+                self._emit_status(f"Stream finished ({self.no_of_frames} frames processed).")

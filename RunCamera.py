@@ -22,7 +22,16 @@ from PyQt5.QtWidgets import (
 from System.Alerts.EmailNotifier import CITY_DISTRICTS, DEFAULT_CITIES, EmailNotifier
 from System.CameraNode import CameraNode
 from System.Functions.Detection import DEFAULT_WEIGHTS, Detection
-from System.UITheme import APP_STYLE, FONT_DISPLAY, FONT_MONO, init_qt_application
+from System.UITheme import (
+    APP_STYLE,
+    FONT_DISPLAY,
+    FONT_MONO,
+    ScaledVideoLabel,
+    clamp_window_to_screen,
+    init_qt_application,
+)
+
+ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 class DropLineEdit(QLineEdit):
@@ -54,45 +63,52 @@ def draw_preview_boxes(frame, boxes):
         try:
             label = str(b[0])
             x1, x2, y1, y2 = int(float(b[1])), int(float(b[2])), int(float(b[3])), int(float(b[4]))
-            cv2.rectangle(out, (x1, y1), (x2, y2), (56, 189, 248), 2)
-            cv2.putText(out, label, (x1 + 3, max(14, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (56, 189, 248), 1, cv2.LINE_AA)
+            # OpenCV uses BGR: (248, 189, 56) -> bright sky-cyan
+            cv2.rectangle(out, (x1, y1), (x2, y2), (248, 189, 56), 2)
+            cv2.putText(out, label, (x1 + 3, max(14, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (248, 189, 56), 1, cv2.LINE_AA)
         except Exception:
             continue
     return out
 
 
 class Client(QWidget):
-    statusChanged = pyqtSignal(str)
-    frameChanged = pyqtSignal(object, int, object, bool)
+    statusChanged = pyqtSignal(int, str)
+    frameChanged = pyqtSignal(int, object, int, object, bool)
+    previewReady = pyqtSignal(int, object, object, int, int, float, str)
 
     def __init__(self):
         super().__init__()
         self.camera_thread = None
         self.stop_event = None
+        self._stream_seq = 0
+        self._preview_seq = 0
+        self._ext_stop_event = threading.Event()
         self.notifier = EmailNotifier()
 
         self.setWindowTitle("VigilRoad - Camera Node")
-        self.setWindowIcon(QIcon(os.path.join("UI", "icon.png")))
-        self.resize(780, 720)
+        self.setWindowIcon(QIcon(os.path.join(ROOT_DIR, "UI", "icon.png")))
+        self.setMinimumSize(540, 440)
+        clamp_window_to_screen(self, 760, 660)
         self.setStyleSheet(APP_STYLE)
 
         self.statusChanged.connect(self._set_status)
         self.frameChanged.connect(self._on_live_frame)
+        self.previewReady.connect(self._on_preview_ready)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 14, 14, 14)
-        root.setSpacing(12)
+        root.setContentsMargins(12, 12, 12, 12)
+        root.setSpacing(10)
 
         # Header Strip
         hdr = QFrame()
         hdr.setObjectName("Card")
         h_lay = QHBoxLayout(hdr)
-        h_lay.setContentsMargins(14, 10, 14, 10)
+        h_lay.setContentsMargins(12, 8, 12, 8)
         h_lay.setSpacing(10)
 
         title = QLabel("Camera Node")
         title.setObjectName("SectionTitle")
-        title.setStyleSheet(f"font-family: {FONT_DISPLAY}; font-size: 20px; font-weight: 700; color: #f59e0b;")
+        title.setStyleSheet(f"font-family: {FONT_DISPLAY}; font-size: 19px; font-weight: 700; color: #f59e0b;")
         h_lay.addWidget(title)
         h_lay.addStretch()
 
@@ -101,12 +117,12 @@ class Client(QWidget):
         self.engine_pill = QLabel(eng_txt)
         self.engine_pill.setStyleSheet(
             "background: #15171c; color: #34d399; border: 1px solid #2e3440; "
-            "border-radius: 12px; padding: 5px 12px; font-size: 13px; font-weight: 600;"
+            "border-radius: 12px; padding: 4px 12px; font-size: 13px; font-weight: 600;"
         )
         self.dispatch_pill = QLabel("Email Trigger: Checking...")
         self.dispatch_pill.setStyleSheet(
             "background: #15171c; color: #e5e7eb; border: 1px solid #2e3440; "
-            "border-radius: 12px; padding: 5px 12px; font-size: 13px; font-weight: 600;"
+            "border-radius: 12px; padding: 4px 12px; font-size: 13px; font-weight: 600;"
         )
         h_lay.addWidget(self.engine_pill)
         h_lay.addWidget(self.dispatch_pill)
@@ -116,27 +132,29 @@ class Client(QWidget):
         cfg_card = QFrame()
         cfg_card.setObjectName("Card")
         grid = QGridLayout(cfg_card)
-        grid.setContentsMargins(14, 12, 14, 12)
-        grid.setSpacing(10)
+        grid.setContentsMargins(12, 10, 12, 10)
+        grid.setSpacing(8)
 
         self.source_input = DropLineEdit()
-        self.source_input.setPlaceholderText("Video file (.mp4/.avi/.gif), rtsp:// URL, or webcam index (0)")
+        self.source_input.setPlaceholderText("Video file, rtsp:// URL, or webcam 0")
         self.source_input.fileDropped.connect(self._on_source_selected)
 
         browse_btn = QPushButton("Browse")
+        browse_btn.setToolTip("Upload a video file (.mp4, .mkv, .avi, .gif)")
         browse_btn.clicked.connect(self.getfiles)
 
         self.demo_combo = QComboBox()
-        self.demo_combo.setMinimumWidth(145)
+        self.demo_combo.setMinimumWidth(135)
         self._populate_demos()
         self.demo_combo.currentIndexChanged.connect(self._on_demo_picked)
 
         test_btn = QPushButton("Preview")
         test_btn.setObjectName("SecondaryBtn")
+        test_btn.setToolTip("Test source connectivity and preview initial frame")
         test_btn.clicked.connect(self.loadPreviewFromInput)
 
         src_row = QHBoxLayout()
-        src_row.setSpacing(8)
+        src_row.setSpacing(6)
         src_row.addWidget(self.source_input, stretch=1)
         src_row.addWidget(browse_btn)
         src_row.addWidget(self.demo_combo)
@@ -148,7 +166,7 @@ class Client(QWidget):
         grid.addLayout(src_row, 0, 1, 1, 5)
 
         self.cam_id_input = QLineEdit("1506")
-        self.cam_id_input.setMaximumWidth(110)
+        self.cam_id_input.setMaximumWidth(95)
         cam_lbl = QLabel("Cam ID:")
         cam_lbl.setObjectName("MutedLabel")
         grid.addWidget(cam_lbl, 1, 0)
@@ -178,46 +196,47 @@ class Client(QWidget):
             "Live Vehicle Detector",
             "Saved Boxes Only (boxes/*.txt)",
         ])
+        self.detect_mode.setToolTip("Auto uses matching boxes/*.txt if available, else runs live vehicle detection.")
         det_lbl = QLabel("Detector:")
         det_lbl.setObjectName("MutedLabel")
         grid.addWidget(det_lbl, 2, 0)
         grid.addWidget(self.detect_mode, 2, 1, 1, 5)
 
+        grid.setColumnStretch(3, 1)
+        grid.setColumnStretch(5, 1)
         root.addWidget(cfg_card)
 
         # Live Video & Detection Preview Card
         prev_card = QFrame()
         prev_card.setObjectName("Card")
         prev_lay = QVBoxLayout(prev_card)
-        prev_lay.setContentsMargins(14, 12, 14, 12)
-        prev_lay.setSpacing(8)
+        prev_lay.setContentsMargins(12, 10, 12, 10)
+        prev_lay.setSpacing(6)
 
         prev_top = QHBoxLayout()
-        self.feed_meta_lbl = QLabel("Idle — pick a Demo Clip, browse a file, or enter RTSP/webcam")
-        self.feed_meta_lbl.setStyleSheet(f"font-family: {FONT_MONO}; color: #d1d5db; font-size: 13px; font-weight: 600;")
+        self.feed_meta_lbl = QLabel("Idle — pick a Demo Clip, Browse a video, or enter RTSP/webcam 0")
+        self.feed_meta_lbl.setStyleSheet(f"font-family: {FONT_MONO}; color: #d1d5db; font-size: 12px; font-weight: 600;")
         self.box_count_pill = QLabel("0 Vehicles")
         self.box_count_pill.setStyleSheet(
             f"background: #15171c; color: #fbbf24; border: 1px solid #2e3440; "
-            f"border-radius: 10px; padding: 4px 12px; font-family: {FONT_MONO}; font-size: 13px; font-weight: 700;"
+            f"border-radius: 10px; padding: 3px 10px; font-family: {FONT_MONO}; font-size: 12px; font-weight: 700;"
         )
-        prev_top.addWidget(self.feed_meta_lbl)
-        prev_top.addStretch()
+        prev_top.addWidget(self.feed_meta_lbl, stretch=1)
         prev_top.addWidget(self.box_count_pill)
         prev_lay.addLayout(prev_top)
 
-        self.preview_label = QLabel("No active video stream")
-        self.preview_label.setAlignment(Qt.AlignCenter)
-        self.preview_label.setMinimumSize(640, 320)
+        self.preview_label = ScaledVideoLabel("No active video stream")
+        self.preview_label.setMinimumSize(260, 170)
         self.preview_label.setStyleSheet(
             "background-color: #111317; color: #d1d5db; border: 1px solid #2e3440; "
-            "border-radius: 8px; font-size: 15px; font-weight: 600;"
+            "border-radius: 8px; font-size: 14px; font-weight: 600;"
         )
         prev_lay.addWidget(self.preview_label, stretch=1)
         root.addWidget(prev_card, stretch=1)
 
         # Controls + Status
         btn_row = QHBoxLayout()
-        btn_row.setSpacing(10)
+        btn_row.setSpacing(8)
         self.process_btn = QPushButton("Start Stream")
         self.process_btn.setObjectName("SuccessBtn")
         self.process_btn.clicked.connect(self.sendToBk)
@@ -226,7 +245,7 @@ class Client(QWidget):
         self.stop_btn = QPushButton("Stop")
         self.stop_btn.setObjectName("DangerBtn")
         self.stop_btn.setEnabled(False)
-        self.stop_btn.clicked.connect(self.stopStream)
+        self.stop_btn.clicked.connect(lambda: self.stopStream(wait=False))
         btn_row.addWidget(self.stop_btn)
 
         self.play_raw_btn = QPushButton("External Window")
@@ -236,8 +255,9 @@ class Client(QWidget):
         root.addLayout(btn_row)
 
         self.status_label = QLabel("Ready")
+        self.status_label.setWordWrap(True)
         self.status_label.setStyleSheet(
-            "background: #1e2127; border: 1px solid #2e3440; padding: 9px 12px; "
+            "background: #1e2127; border: 1px solid #2e3440; padding: 8px 10px; "
             "border-radius: 7px; color: #f3f4f6; font-size: 13px; font-weight: 600;"
         )
         root.addWidget(self.status_label)
@@ -245,7 +265,8 @@ class Client(QWidget):
         self._on_city_changed(self.city_input.currentText())
 
     def _populate_demos(self):
-        self.demo_combo.addItem("Demo Clip...", "")
+        self.demo_combo.addItem("Demo / Preset...", "")
+        self.demo_combo.addItem("Live Webcam (0)", "0")
         preferred = ["Gif/1506.gif", "Gif/1513.gif", "Gif/1518.gif", "Gif/1528.gif"]
         seen = set()
         for p in preferred + sorted(glob.glob(os.path.join("Gif", "*.gif"))):
@@ -278,7 +299,7 @@ class Client(QWidget):
             self.dispatch_pill.setText("Email Trigger: OFF")
             self.dispatch_pill.setStyleSheet(
                 "background: #15171c; color: #d1d5db; border: 1px solid #2e3440; "
-                "border-radius: 12px; padding: 5px 12px; font-size: 13px; font-weight: 600;"
+                "border-radius: 12px; padding: 4px 12px; font-size: 13px; font-weight: 600;"
             )
             return
         city = self.city_input.currentText().strip()
@@ -287,19 +308,21 @@ class Client(QWidget):
         if recips:
             self.dispatch_pill.setText(f"Email: {len(recips)} ({rule})")
             self.dispatch_pill.setStyleSheet(
-                "background: #052e16; color: #4ade80; border: 1px solid #16a34a; "
-                "border-radius: 12px; padding: 5px 12px; font-size: 13px; font-weight: 600;"
+                "background: #052e16; color: #34d399; border: 1px solid #10b981; "
+                "border-radius: 12px; padding: 4px 12px; font-size: 13px; font-weight: 600;"
             )
         else:
             self.dispatch_pill.setText("Email: No Route")
             self.dispatch_pill.setStyleSheet(
                 "background: #451a03; color: #fbbf24; border: 1px solid #d97706; "
-                "border-radius: 12px; padding: 5px 12px; font-size: 13px; font-weight: 600;"
+                "border-radius: 12px; padding: 4px 12px; font-size: 13px; font-weight: 600;"
             )
 
-    def _set_status(self, text):
+    def _set_status(self, seq, text):
+        if seq != self._stream_seq and seq != 0:
+            return
         self.status_label.setText(text)
-        if "Stream finished" in text or text.startswith("Error:"):
+        if "Stream finished" in text or "Stream stopped" in text or text.startswith("Error:"):
             self.process_btn.setEnabled(True)
             self.stop_btn.setEnabled(False)
 
@@ -308,12 +331,11 @@ class Client(QWidget):
         rgb = cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB)
         fh, fw, ch = rgb.shape
         qimg = QImage(rgb.data, fw, fh, ch * fw, QImage.Format_RGB888).copy()
-        w = max(580, self.preview_label.width() - 10)
-        h = max(300, self.preview_label.height() - 10)
-        pix = QPixmap.fromImage(qimg).scaled(w, h, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        self.preview_label.setPixmap(pix)
+        self.preview_label.setVideoPixmap(QPixmap.fromImage(qimg))
 
-    def _on_live_frame(self, frame, frame_no, boxes, is_saved_boxes):
+    def _on_live_frame(self, seq, frame, frame_no, boxes, is_saved_boxes):
+        if seq != self._stream_seq:
+            return
         self._render_frame(frame, boxes)
         city = self.city_input.currentText().strip() or "Unknown"
         dist = self.district_input.currentText().strip() or "Unknown"
@@ -323,6 +345,8 @@ class Client(QWidget):
         self.box_count_pill.setText(f"{vcnt} Vehicle{'s' if vcnt != 1 else ''}")
 
     def _on_source_selected(self, path):
+        if self.camera_thread is not None and self.camera_thread.is_alive():
+            self.stopStream(wait=True)
         stem = os.path.splitext(os.path.basename(path))[0]
         if stem.isdigit():
             self.cam_id_input.setText(stem)
@@ -337,6 +361,9 @@ class Client(QWidget):
         )
         if not fileName:
             return
+        self.demo_combo.blockSignals(True)
+        self.demo_combo.setCurrentIndex(0)
+        self.demo_combo.blockSignals(False)
         self.source_input.setText(fileName)
         self._on_source_selected(fileName)
 
@@ -347,15 +374,12 @@ class Client(QWidget):
             return
         self.loadVideo(raw)
 
-    def loadVideo(self, path):
+    def _probe_source(self, path):
         src = int(path.strip()) if isinstance(path, str) and path.strip().isdigit() else path
         cap = cv2.VideoCapture(src)
         if not cap.isOpened():
             cap.release()
-            self._set_status(f"Error: Cannot open source '{path}'.")
-            QMessageBox.warning(self, "Connection Failed", f"Could not open video or stream:\n{path}")
-            return
-
+            return None, [], 0, 0, 0.0
         frames = []
         for _ in range(6):
             ret, f = cap.read()
@@ -364,19 +388,38 @@ class Client(QWidget):
             frames.append(cv2.resize(f, (480, 360), interpolation=cv2.INTER_AREA))
         w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
         h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-        fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
         cap.release()
+        boxes = Detection.detect_moving_vehicles(frames) if len(frames) >= 4 else []
+        return (frames[0] if frames else None), boxes, w, h, fps
 
-        if not frames:
-            self._set_status(f"Error: Connected to '{path}' but could not read a frame.")
+    def _on_preview_ready(self, pseq, frame, boxes, w, h, fps, path):
+        if pseq != self._preview_seq:
+            return
+        if frame is None:
+            self._set_status(0, f"Error: Cannot open source '{path}'.")
+            QMessageBox.warning(self, "Connection Failed", f"Could not open video or live stream:\n{path}")
+            return
+        self._render_frame(frame, boxes)
+        self.feed_meta_lbl.setText(f"Preview · {w}x{h} @ {fps:.1f} FPS")
+        vcnt = len(boxes or [])
+        self.box_count_pill.setText(f"{vcnt} Vehicle{'s' if vcnt != 1 else ''}")
+        self._set_status(0, f"Ready ({w}x{h} @ {fps:.1f} FPS)")
+
+    def loadVideo(self, path):
+        self._preview_seq += 1
+        pseq = self._preview_seq
+        is_local = isinstance(path, str) and os.path.exists(path)
+        if is_local:
+            frame, boxes, w, h, fps = self._probe_source(path)
+            self._on_preview_ready(pseq, frame, boxes, w, h, fps, path)
             return
 
-        preview_boxes = Detection.detect_moving_vehicles(frames) if len(frames) >= 4 else []
-        self._render_frame(frames[0], preview_boxes)
-        self.feed_meta_lbl.setText(f"Preview · {w}x{h} @ {fps:.1f} FPS")
-        vcnt = len(preview_boxes)
-        self.box_count_pill.setText(f"{vcnt} Vehicle{'s' if vcnt != 1 else ''}")
-        self._set_status(f"Ready ({w}x{h} @ {fps:.1f} FPS)")
+        self._set_status(0, f"Connecting to '{path}'...")
+        def _bg():
+            frame, boxes, w, h, fps = self._probe_source(path)
+            self.previewReady.emit(pseq, frame, boxes, w, h, fps, path)
+        threading.Thread(target=_bg, daemon=True).start()
 
     def sendToBk(self):
         src_text = self.source_input.text().strip()
@@ -404,8 +447,10 @@ class Client(QWidget):
         else:
             use_files = True
 
-        self.stopStream()
+        self.stopStream(wait=True)
         self._update_dispatch_pill()
+        self._stream_seq += 1
+        seq = self._stream_seq
         self.stop_event = threading.Event()
         self.process_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
@@ -417,38 +462,51 @@ class Client(QWidget):
             city=city,
             district_no=district,
             stop_event=self.stop_event,
-            on_status=self.statusChanged.emit,
-            on_frame=self.frameChanged.emit,
+            on_status=lambda txt, s=seq: self.statusChanged.emit(s, txt),
+            on_frame=lambda f, n, b, sb, s=seq: self.frameChanged.emit(s, f, n, b, sb),
         )
         self.camera_thread.start()
 
-    def stopStream(self):
+    def stopStream(self, wait=False):
         if self.stop_event is not None:
             self.stop_event.set()
+        if wait and self.camera_thread is not None and self.camera_thread.is_alive():
+            self.camera_thread.join(timeout=1.5)
         self.process_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
 
     def playVideo(self):
         src_text = self.source_input.text().strip()
         if not src_text:
+            QMessageBox.warning(self, "Missing Source", "Select a video or live stream source first.")
             return
-        src = int(src_text) if src_text.isdigit() else src_text
-        cap = cv2.VideoCapture(src)
-        if not cap.isOpened():
-            self._set_status(f"Error: Could not open '{src_text}'.")
-            return
-        while cap.isOpened():
-            ret, frame = cap.read()
-            if not ret:
-                break
-            cv2.imshow("VigilRoad - Camera Feed (press q to close)", frame)
-            if cv2.waitKey(25) & 0xFF == ord("q"):
-                break
-        cap.release()
-        cv2.destroyAllWindows()
+        self._ext_stop_event.set()
+        self._ext_stop_event = threading.Event()
+        ev = self._ext_stop_event
+
+        def _loop():
+            src = int(src_text) if src_text.isdigit() else src_text
+            cap = cv2.VideoCapture(src)
+            if not cap.isOpened():
+                self.statusChanged.emit(0, f"Error: Could not open '{src_text}' in external window.")
+                return
+            try:
+                while cap.isOpened() and not ev.is_set():
+                    ret, frame = cap.read()
+                    if not ret:
+                        break
+                    cv2.imshow("VigilRoad - External Feed (press q to close)", frame)
+                    if cv2.waitKey(25) & 0xFF == ord("q"):
+                        break
+            finally:
+                cap.release()
+                cv2.destroyAllWindows()
+
+        threading.Thread(target=_loop, daemon=True).start()
 
     def closeEvent(self, event):
-        self.stopStream()
+        self._ext_stop_event.set()
+        self.stopStream(wait=True)
         super().closeEvent(event)
 
 
