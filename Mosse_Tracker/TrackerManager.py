@@ -198,13 +198,17 @@ class Tracker:
 
 
     def getMaxSpeed(self):
-        if self.tracker_type == MOSSE:
-            x = max(self.tracker.dx)
-            y = max(self.tracker.dy)
+        if self.tracker_type == TrackerType.MOSSE:
+            dx_list = self.tracker.dx
+            dy_list = self.tracker.dy
         else:
-            x = max(self.dx)
-            y = max(self.dy)
-        r = pow(pow(x,2)+pow(y,2),0.5)
+            dx_list = self.dx
+            dy_list = self.dy
+        if not dx_list or not dy_list:
+            return 0.0
+        x = max(abs(v) for v in dx_list)
+        y = max(abs(v) for v in dy_list)
+        r = pow(pow(x, 2) + pow(y, 2), 0.5)
         r_coefficient = r * self.getCarSizeCoefficient()
         return r_coefficient
     def getAvgSpeed(self,from_frame_no = -1,to_frame_no = -1):
@@ -231,27 +235,31 @@ class Tracker:
         return r_coefficient
 
     def getCurrentSpeed(self):
-        if self.tracker_type == MOSSE:
-            no_of_last_frames = min(len(self.tracker.dx),3)
-            x = sum(self.tracker.dx[-no_of_last_frames:]) / no_of_last_frames
-            y = sum(self.tracker.dy[-no_of_last_frames:]) / no_of_last_frames
+        if self.tracker_type == TrackerType.MOSSE:
+            dx_list = self.tracker.dx
+            dy_list = self.tracker.dy
         else:
-            no_of_last_frames = min(len(self.dx),3)
-            x = sum(self.dx[-no_of_last_frames:]) / no_of_last_frames
-            y = sum(self.dy[-no_of_last_frames:]) / no_of_last_frames
+            dx_list = self.dx
+            dy_list = self.dy
+        if not dx_list or not dy_list:
+            return 0.0
+        no_of_last_frames = min(len(dx_list), 3)
+        x = sum(dx_list[-no_of_last_frames:]) / no_of_last_frames
+        y = sum(dy_list[-no_of_last_frames:]) / no_of_last_frames
         r = pow(pow(x, 2) + pow(y, 2), 0.5)
         r_coefficient = r * self.getCarSizeCoefficient()
         return r_coefficient
 
     def getCarSizeCoefficient(self):
         # area = 0.5 * self.tracker.width * self.tracker.height
-        if self.tracker_type == MOSSE:
+        if self.tracker_type == TrackerType.MOSSE:
             area = self.tracker.area
         else:
             area = self.width * self.height
 
-
-        coefficient = 43200/area
+        if not area:
+            return 1.0
+        coefficient = 43200 / area
         return coefficient
 
 

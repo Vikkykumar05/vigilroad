@@ -162,6 +162,12 @@ class TestDatabaseAndPipeline(unittest.TestCase):
         self.assertGreater(len(b_live), 0)
 
         trackers = trk.track(window, b_saved, 480, 360)
+        self.assertGreater(len(trackers), 0)
+        # Verify MOSSE tracker speed & size helpers do not raise AttributeError
+        spd = trackers[0].getMaxSpeed()
+        cur_spd = trackers[0].getCurrentSpeed()
+        self.assertGreaterEqual(spd, 0.0)
+        self.assertGreaterEqual(cur_spd, 0.0)
         crash_box = cr.crash(window, trackers)
         self.assertEqual(len(crash_box), 4)
 

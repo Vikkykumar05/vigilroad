@@ -34,7 +34,8 @@ class Crashing:
                 self.checkDistance( tracker_A, tracker_B,19,dis) or\
                 self.checkDistance(tracker_A,tracker_B,22,dis) or\
                 self.checkDistance( tracker_A, tracker_B, 25,dis) or\
-                self.checkDistance( tracker_A, tracker_B, 28,dis):
+                self.checkDistance( tracker_A, tracker_B, 28,dis) or\
+                self.checkOverlapCollision(tracker_A, tracker_B):
                     print("#################collision has occured!")
                     ## uncomment next line to work on crash esitamtion only
                     if Work_Crash_Estimation_Only:
@@ -87,6 +88,38 @@ class Crashing:
         if max_difference / r > 0.5:
             # print(r,difference_trackerA_actual_to_estimate,difference_trackerB_actual_to_estimate,max_difference/r)
             return True
+        return False
+
+    @staticmethod
+    def checkOverlapCollision(tracker_A, tracker_B):
+        """Detect converging bounding-box overlap when at least one vehicle has meaningful motion."""
+        hist_a = tracker_A.getHistory()
+        hist_b = tracker_B.getHistory()
+        n = min(len(hist_a), len(hist_b))
+        if n < 12:
+            return False
+
+        def _overlap_ratio(idx):
+            ax1, ay1, ax2, ay2 = hist_a[idx]
+            bx1, by1, bx2, by2 = hist_b[idx]
+            ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+            ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+            if ix2 <= ix1 or iy2 <= iy1:
+                return 0.0
+            inter = (ix2 - ix1) * (iy2 - iy1)
+            area_a = max(1, (ax2 - ax1) * (ay2 - ay1))
+            area_b = max(1, (bx2 - bx1) * (by2 - by1))
+            return inter / min(area_a, area_b)
+
+        initial_ov = _overlap_ratio(0)
+        for frame_no in range(10, n, 3):
+            ov = _overlap_ratio(frame_no)
+            if ov < 0.25:
+                continue
+            sp_a = tracker_A.getAvgSpeed(max(0, frame_no - 10), frame_no)
+            sp_b = tracker_B.getAvgSpeed(max(0, frame_no - 10), frame_no)
+            if max(sp_a, sp_b) > 15 and (ov > initial_ov + 0.1 or max(sp_a, sp_b) > 25):
+                return True
         return False
 
     def predict(self,frames_RGB, trackers):

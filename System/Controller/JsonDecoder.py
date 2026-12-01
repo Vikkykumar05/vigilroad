@@ -161,7 +161,11 @@ class JsonDecoder(threading.Thread):
         for tr in trackers:
             try:
                 pos = tr.getTrackerPosition()
-                tracked_boxes.append([int(tr.tracker_id), int(pos[0]), int(pos[1]), int(pos[2]), int(pos[3]), round(float(tr.getMaxSpeed()), 1)])
+                try:
+                    spd = round(float(tr.getMaxSpeed()), 1)
+                except Exception:
+                    spd = 0.0
+                tracked_boxes.append([int(tr.tracker_id), int(pos[0]), int(pos[1]), int(pos[2]), int(pos[3]), spd])
             except Exception:
                 pass
         preview_jpg = None

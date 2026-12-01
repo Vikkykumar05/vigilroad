@@ -32,14 +32,14 @@ class Detection:
         return self.model
 
     @staticmethod
-    def detect_moving_vehicles(frames, min_area=380, max_area=65000):
+    def detect_moving_vehicles(frames, min_area=320, max_area=65000):
         if not frames or len(frames) < 4:
             return []
-        sample = frames[: min(len(frames), 12)]
+        sample = frames[::3] if len(frames) >= 12 else frames
         grays = [cv2.GaussianBlur(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), (5, 5), 0) for f in sample]
         bg = np.median(np.stack(grays, axis=0), axis=0).astype(np.uint8)
         diff = cv2.absdiff(grays[0], bg)
-        _, thresh = cv2.threshold(diff, 22, 255, cv2.THRESH_BINARY)
+        _, thresh = cv2.threshold(diff, 20, 255, cv2.THRESH_BINARY)
         kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
         mask = cv2.morphologyEx(thresh, cv2.MORPH_CLOSE, kernel, iterations=1)
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
